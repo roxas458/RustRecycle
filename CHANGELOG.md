@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 — pending Windows validation
+## 0.1.1 — 2026-12-27
 
 - Scope Shell notifications to the Recycle Bin and use new-delivery notifications.
 - Improve notification worker shutdown and native resource cleanup.

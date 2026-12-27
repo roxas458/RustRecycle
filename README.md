@@ -28,14 +28,18 @@ RustRecycle provides a clean, modern interface for the actual Windows Recycle Bi
 - Virtualized file list and bounded image caches.
 - Installer and portable editions.
 
+## Latest release — 0.1.1
+
+Released December 27, 2026. This stability update improves Shell notifications, restore conflict checks, native resource cleanup, sorting and preview handling. The Windows build and automated tests passed; the application was also manually tested by the project owner. See the [release notes](https://github.com/roxas458/RustRecycle/releases/tag/v0.1.1) and [changelog](CHANGELOG.md).
+
 ## Download and installation
 
 Visit [GitHub Releases](https://github.com/roxas458/RustRecycle/releases) for Windows x64 packages.
 
 | Edition | File |
 | --- | --- |
-| Installer | RustRecycle-<version>-Setup-x64.exe |
-| Portable | RustRecycle-<version>-Portable-x64.zip |
+| Installer | [RustRecycle-0.1.1-Setup-x64.exe](https://github.com/roxas458/RustRecycle/releases/download/v0.1.1/RustRecycle-0.1.1-Setup-x64.exe) |
+| Portable | [RustRecycle-0.1.1-Portable-x64.zip](https://github.com/roxas458/RustRecycle/releases/download/v0.1.1/RustRecycle-0.1.1-Portable-x64.zip) |
 
 Run the installer, or extract the portable archive and launch the executable. RustRecycle works with the existing system Recycle Bin; it does not replace the Windows Shell itself.
 
