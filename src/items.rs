@@ -86,7 +86,7 @@ pub fn list() -> Result<Vec<Item>, String> {
         })?;
         Ok(items)
     })();
-    result.map_err(|e| e.to_string())
+    result.map_err(|e| format!("0x{:08X}: {}", e.code().0 as u32, e))
 }
 pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
     if ids.is_empty() { return Ok(()); }

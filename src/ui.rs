@@ -1,7 +1,7 @@
 use crate::{items::{self, Item}, shell};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, sync::mpsc::{self, Receiver}, time::{Duration, Instant}};
+use std::{collections::{HashSet, HashMap, VecDeque}, sync::mpsc::{self, Receiver}, time::{Duration, Instant}};
 
 #[derive(Clone, Copy)]
 enum Action { Refresh, Restore, Delete, Empty }
@@ -17,13 +17,14 @@ pub struct RecycleApp {
     error: Option<String>, confirm: Option<Action>, settings: Settings,
     sort: usize, reverse: bool, last_refresh: Instant, selected_item: Option<String>,
     settings_open: bool, preview_id: Option<String>, preview_rx: Option<Receiver<(String, Option<crate::preview::Pixels>)>>, preview_texture: Option<egui::TextureHandle>,
+    icons: HashMap<String, Option<egui::TextureHandle>>, icon_order: VecDeque<String>, icon_rx: Option<Receiver<(String, Option<crate::preview::Pixels>)>>,
 }
 impl RecycleApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let mut app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
             pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
-            last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None };
+            last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None, icons: HashMap::new(), icon_order: VecDeque::new(), icon_rx: None };
         app.run(Action::Refresh); app
     }
     fn run(&mut self, action: Action) {
@@ -53,7 +54,14 @@ impl eframe::App for RecycleApp {
                 Ok((result, operation_error)) => {
                     self.pending = None; self.error = operation_error;
                     match result {
-                        Ok(rows) => { self.rows = rows; self.selected.retain(|id| self.rows.iter().any(|r| &r.id == id)); }
+                        Ok(rows) => {
+                            self.rows = rows;
+                            let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
+                            self.selected.retain(|id| ids.contains(id.as_str()));
+                            self.icons.retain(|id,_| ids.contains(id.as_str()));
+                            self.icon_order.retain(|id| ids.contains(id.as_str()));
+                            if self.selected_item.as_ref().is_some_and(|id| !ids.contains(id.as_str())) { self.selected_item = None; }
+                        }
                         Err(e) => { self.rows.clear(); self.selected.clear(); self.error = Some(format!("{} {}", self.error.take().unwrap_or_default(), e)); }
                     }
                 }
@@ -83,9 +91,25 @@ impl eframe::App for RecycleApp {
                 });
             }
         }
+        if let Some(rx) = &self.icon_rx {
+            match rx.try_recv() {
+                Ok((id, pixels)) => {
+                    self.icon_rx = None;
+                    if self.icons.len() >= 256 {
+                        if let Some(old) = self.icon_order.pop_front() { self.icons.remove(&old); }
+                    }
+                    let texture = pixels.map(|p| ctx.load_texture("shell-icon", egui::ColorImage::from_rgba_unmultiplied([p.width,p.height], &p.rgba), egui::TextureOptions::LINEAR));
+                    self.icon_order.push_back(id.clone()); self.icons.insert(id, texture);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => { self.icon_rx = None; }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+            }
+        }
         let ru = self.settings.russian;
         let t = |en: &'static str, r: &'static str| if ru { r } else { en };
-        ctx.set_visuals(if self.settings.dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+        let mut visuals = if self.settings.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+        visuals.selection.bg_fill = if self.settings.dark { egui::Color32::from_rgb(35, 83, 91) } else { egui::Color32::from_rgb(190, 225, 228) };
+        ctx.set_visuals(visuals);
 
         // Keyboard shortcuts: F5 refresh, Ctrl+A select filtered rows, Esc clear selection,
         // Delete asks for confirmation before permanent deletion.
@@ -96,19 +120,20 @@ impl eframe::App for RecycleApp {
             clear = i.key_pressed(egui::Key::Escape);
             delete = i.key_pressed(egui::Key::Delete);
         });
-        if refresh { self.run(Action::Refresh); }
-        if clear { self.selected.clear(); self.selected_item = None; }
+        if refresh && self.confirm.is_none() { self.run(Action::Refresh); }
+        if clear { if self.confirm.is_some() { self.confirm = None; } else { self.selected.clear(); self.selected_item = None; } }
         if delete && !ctx.wants_keyboard_input() && self.pending.is_none() && !self.selected.is_empty() && self.confirm.is_none() { self.confirm = Some(Action::Delete); }
 
+        let idle = self.pending.is_none() && self.confirm.is_none();
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("RustRecycle");
                 if ui.button(t("Settings","Настройки")).clicked() { self.settings_open = !self.settings_open; }
                 ui.separator();
-                if ui.button(t("Refresh", "Обновить")).clicked() { self.run(Action::Refresh); }
-                if ui.add_enabled(!self.selected.is_empty(), egui::Button::new(t("Restore", "Восстановить"))).clicked() { self.confirm = Some(Action::Restore); }
+                if ui.add_enabled(idle, egui::Button::new(t("Refresh", "Обновить"))).clicked() { self.run(Action::Refresh); }
+                if ui.add_enabled(idle && !self.selected.is_empty(), egui::Button::new(t("Restore", "Восстановить"))).clicked() { self.confirm = Some(Action::Restore); }
                 if ui.add_enabled(!self.selected.is_empty(), egui::Button::new(t("Delete permanently", "Удалить навсегда"))).clicked() { self.confirm = Some(Action::Delete); }
-                if ui.add_enabled(!self.rows.is_empty(), egui::Button::new(t("Empty bin", "Очистить корзину"))).clicked() { self.confirm = Some(Action::Empty); }
+                if ui.add_enabled(idle && !self.rows.is_empty(), egui::Button::new(t("Empty bin", "Очистить корзину"))).clicked() { self.confirm = Some(Action::Empty); }
                 if self.pending.is_some() { ui.spinner(); }
             });
             ui.horizontal(|ui| {
@@ -127,7 +152,7 @@ impl eframe::App for RecycleApp {
             let order = match self.sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) };
             if self.reverse { order.reverse() } else { order }
         });
-        if select_all && !ctx.wants_keyboard_input() && self.confirm.is_none() { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
+        if select_all && !ctx.wants_keyboard_input() && idle { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -137,7 +162,7 @@ impl eframe::App for RecycleApp {
                 ui.separator();
                 if self.pending.is_some() { ui.label(t("Working…","Выполняется…")); }
                 else { ui.label(t("Ready","Готово")); }
-                if let Some(e) = &self.error { ui.colored_label(egui::Color32::LIGHT_RED, e); }
+                if let Some(e) = &self.error { ui.colored_label(egui::Color32::LIGHT_RED, format!("{}: {}", t("Operation error","Ошибка операции"), e)); }
             });
         });
 
@@ -150,14 +175,25 @@ impl eframe::App for RecycleApp {
                         ui.strong(t("Deleted","Удалён")); ui.strong(t("Type","Тип")); ui.strong(t("Size","Размер")); ui.end_row();
                         for row in &visible[range] {
                             let mut checked = self.selected.contains(&row.id);
-                            if ui.checkbox(&mut checked, "").changed() {
+                            if ui.add_enabled(idle, egui::Checkbox::without_text(&mut checked)).changed() {
                                 if checked { self.selected.insert(row.id.clone()); } else { self.selected.remove(&row.id); }
                             }
-                            let response = ui.selectable_label(self.selected_item.as_deref() == Some(&row.id), &row.name);
+                            let response = ui.horizontal(|ui| {
+                                if let Some(Some(texture)) = self.icons.get(&row.id) {
+                                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(18.0,18.0)));
+                                } else {
+                                    ui.allocate_space(egui::vec2(18.0,18.0));
+                                    if self.icon_rx.is_none() && !self.icons.contains_key(&row.id) {
+                                        let id = row.id.clone(); let (tx, rx) = mpsc::channel(); self.icon_rx = Some(rx);
+                                        std::thread::spawn(move || { let image = crate::preview::load(&id, false).ok(); let _ = tx.send((id,image)); });
+                                    }
+                                }
+                                ui.selectable_label(self.selected_item.as_deref() == Some(row.id.as_str()), &row.name)
+                            }).inner;
                             if response.clicked() { self.selected_item = Some(row.id.clone()); }
                             response.context_menu(|ui| {
-                                if ui.button(t("Restore", "Восстановить")).clicked() { self.selected.clear(); self.selected.insert(row.id.clone()); self.confirm = Some(Action::Restore); ui.close_menu(); }
-                                if ui.button(t("Delete permanently", "Удалить навсегда")).clicked() { self.selected.clear(); self.selected.insert(row.id.clone()); self.confirm = Some(Action::Delete); ui.close_menu(); }
+                                if ui.add_enabled(idle, egui::Button::new(t("Restore", "Восстановить"))).clicked() { self.selected.clear(); self.selected.insert(row.id.clone()); self.confirm = Some(Action::Restore); ui.close_menu(); }
+                                if ui.add_enabled(idle, egui::Button::new(t("Delete permanently", "Удалить навсегда"))).clicked() { self.selected.clear(); self.selected.insert(row.id.clone()); self.confirm = Some(Action::Delete); ui.close_menu(); }
                             });
                             ui.label(&row.original); ui.label(&row.deleted); ui.label(&row.kind); ui.label(&row.size); ui.end_row();
                         }
@@ -202,6 +238,6 @@ impl eframe::App for RecycleApp {
                 });
             });
         }
-        ctx.request_repaint_after(Duration::from_secs(1));
+        if self.settings.auto_refresh { ctx.request_repaint_after(Duration::from_secs(self.settings.refresh_seconds.clamp(5,60))); }
     }
 }
