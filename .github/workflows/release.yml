@@ -1,33 +1,48 @@
-name: Publish RustRecycle 0.1.0
+name: Publish RustRecycle 0.1.1
 on:
   workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Windows x64 build run ID
+        required: true
+        type: string
 permissions:
   contents: write
   actions: read
 concurrency:
-  group: rustrecycle-release-0.1.0
+  group: rustrecycle-release-0.1.1
   cancel-in-progress: false
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.build_run_id }}
     steps:
+      - name: Verify build
+        id: verify
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          data=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e '.conclusion == "success" and .path == ".github/workflows/windows-x64.yml" and .head_branch == "main"' <<< "$data"
+          sha=$(jq -r '.head_sha' <<< "$data")
+          version=$(gh api "repos/$GH_REPO/contents/Cargo.toml?ref=$sha" --jq .content | base64 -d)
+          grep -Fx 'version = "0.1.1"' <<< "$version"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Download verified Windows build
         uses: actions/download-artifact@v4
         with:
-          name: RustRecycle-0.1.0-Windows-x64
-          run-id: 52100361744
+          name: RustRecycle-0.1.1-Windows-x64
+          run-id: ${{ inputs.build_run_id }}
           github-token: ${{ github.token }}
           path: dist
       - name: Publish release
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ steps.verify.outputs.sha }}
         run: |
           set -euo pipefail
-          test -s dist/RustRecycle-0.1.0-Portable-x64.zip
-          test -s dist/RustRecycle-0.1.0-Setup-x64.exe
-          gh release create v0.1.0 dist/RustRecycle-0.1.0-Portable-x64.zip dist/RustRecycle-0.1.0-Setup-x64.exe --target c5ed4f7e0d747cf0f9ffbd3bd98fa0b27ca76a24 --title "RustRecycle 0.1.0 — Initial Release" --latest --notes "First public release of RustRecycle, a lightweight open-source Windows Recycle Bin interface written in Rust.
-
-          Features: native Shell integration, restore and permanent deletion, search and sorting, previews, Shell notifications, light and dark themes, English and Russian localization.
-
-          Windows 10/11 x64. MIT license. Installer and portable editions."
+          test -s dist/RustRecycle-0.1.1-Portable-x64.zip
+          test -s dist/RustRecycle-0.1.1-Setup-x64.exe
+          gh release create v0.1.1 dist/RustRecycle-0.1.1-Portable-x64.zip dist/RustRecycle-0.1.1-Setup-x64.exe --target "$BUILD_SHA" --title "RustRecycle 0.1.1 — Stability Update" --latest --notes "Shell notification, restore safety, resource cleanup, sorting and UI stability improvements. Windows 10/11 x64."

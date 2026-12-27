@@ -1,5 +1,5 @@
 #define AppName "RustRecycle"
-#define AppVersion "0.1.0"
+#define AppVersion "0.1.1"
 [Setup]
 AppId=RustRecycle
 AppName={#AppName}
@@ -9,7 +9,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=RustRecycle-0.1.0-Setup-x64
+OutputBaseFilename=RustRecycle-0.1.1-Setup-x64
 UninstallDisplayIcon={app}\rustrecycle.exe
 Compression=lzma2
 SolidCompression=yes

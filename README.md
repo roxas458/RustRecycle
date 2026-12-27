@@ -34,8 +34,8 @@ Visit [GitHub Releases](https://github.com/roxas458/RustRecycle/releases) for Wi
 
 | Edition | File |
 | --- | --- |
-| Installer | RustRecycle-0.1.0-Setup-x64.exe |
-| Portable | RustRecycle-0.1.0-Portable-x64.zip |
+| Installer | RustRecycle-<version>-Setup-x64.exe |
+| Portable | RustRecycle-<version>-Portable-x64.zip |
 
 Run the installer, or extract the portable archive and launch the executable. RustRecycle works with the existing system Recycle Bin; it does not replace the Windows Shell itself.
 
@@ -64,6 +64,8 @@ Rust · egui / eframe · Windows Shell API · Win32 · Inno Setup
 ## Performance and validation
 
 RustRecycle uses lazy resource loading, bounded caches and event-driven refresh to reduce unnecessary work. Actual memory consumption and startup times depend on the system and Recycle Bin contents. See [runtime validation](docs/runtime-validation.md) for the Windows test checklist.
+
+See [CHANGELOG](CHANGELOG.md) for version history.
 
 ## Contributing
 

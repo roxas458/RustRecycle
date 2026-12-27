@@ -56,9 +56,9 @@ jobs:
       - name: Upload Windows x64 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: RustRecycle-0.1.0-Windows-x64
+          name: RustRecycle-0.1.1-Windows-x64
           path: |
-            dist/RustRecycle-0.1.0-Portable-x64.zip
-            dist/RustRecycle-0.1.0-Setup-x64.exe
+            dist/RustRecycle-0.1.1-Portable-x64.zip
+            dist/RustRecycle-0.1.1-Setup-x64.exe
           if-no-files-found: error
           retention-days: 14
