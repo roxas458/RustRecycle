@@ -16,7 +16,7 @@ impl Default for Settings {
 }
 pub struct RecycleApp {
     rows: Vec<Item>, selected: HashSet<String>, search: String, kind: String,
-    ctx: egui::Context, shell_events: Receiver<()>,
+    ctx: egui::Context, shell_events: crate::shell_notifications::Listener, shell_dirty: bool,
     applied_theme: Option<bool>, startup_pending: bool,
     visible_indices: Vec<usize>, filter_key: Option<(String, String, usize, bool)>,
     total_bytes: u64, unknown_sizes: usize,
@@ -31,7 +31,7 @@ impl RecycleApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
-            ctx: cc.egui_ctx.clone(), shell_events: crate::shell_notifications::start(cc.egui_ctx.clone()), applied_theme: None, startup_pending: true, visible_indices: Vec::new(), filter_key: None, total_bytes: 0, unknown_sizes: 0, pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
+            ctx: cc.egui_ctx.clone(), shell_events: crate::shell_notifications::start(cc.egui_ctx.clone()), shell_dirty: false, applied_theme: None, startup_pending: true, visible_indices: Vec::new(), filter_key: None, total_bytes: 0, unknown_sizes: 0, pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
             last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None, thumbnails: HashMap::new(), thumbnail_order: VecDeque::new(), icons: HashMap::new(), icon_order: VecDeque::new(), icon_rx: None };
         app
     }
@@ -58,10 +58,11 @@ impl eframe::App for RecycleApp {
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.startup_pending { self.startup_pending = false; self.run(Action::Refresh); }
-        let mut shell_changed = false;
-        while self.shell_events.try_recv().is_ok() { shell_changed = true; }
-        if shell_changed && self.pending.is_none() && self.confirm.is_none() { self.run(Action::Refresh); }
-        if self.settings.auto_refresh && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
+        self.shell_events.poll();
+        while self.shell_events.events.try_recv().is_ok() { self.shell_dirty = true; }
+        if self.shell_dirty && self.pending.is_none() && self.confirm.is_none() && self.last_refresh.elapsed() >= Duration::from_millis(350) { self.shell_dirty = false; self.run(Action::Refresh); }
+        if self.shell_dirty && self.pending.is_none() && self.confirm.is_none() { ctx.request_repaint_after(Duration::from_millis(350)); }
+        if (self.settings.auto_refresh || self.shell_events.failed) && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
             self.run(Action::Refresh);
         }
         if let Some(rx) = &self.pending {
@@ -342,7 +343,7 @@ impl eframe::App for RecycleApp {
             ui.checkbox(&mut self.settings.show_icons, t("Show file icons","Показывать значки файлов"));
             ui.separator();
             ui.heading(t("Behavior","Поведение"));
-            ui.checkbox(&mut self.settings.auto_refresh, t("Auto-refresh", "Автообновление"));
+            ui.checkbox(&mut self.settings.auto_refresh, t("Periodic refresh (optional)", "Периодическое обновление (необязательно)"));
             ui.add_enabled(self.settings.auto_refresh, egui::Slider::new(&mut self.settings.refresh_seconds, 5..=60).text(t("Refresh interval (seconds)", "Интервал (секунды)")));
             ui.checkbox(&mut self.settings.show_details, t("Show details panel", "Показывать панель сведений"));
             ui.separator();
@@ -371,6 +372,6 @@ impl eframe::App for RecycleApp {
                 });
             });
         }
-        if self.settings.auto_refresh && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) { ctx.request_repaint_after(Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)).saturating_sub(self.last_refresh.elapsed())); }
+        if (self.settings.auto_refresh || self.shell_events.failed) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) { ctx.request_repaint_after(Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)).saturating_sub(self.last_refresh.elapsed())); }
     }
 }

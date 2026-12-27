@@ -1,40 +1,47 @@
 //! Receives native Shell change notifications on a dedicated message-only window.
-use std::{ffi::c_void, sync::{mpsc::{self, Receiver, Sender}, Mutex, OnceLock}, thread};
+use std::{ffi::c_void, sync::{mpsc::{self, Receiver, SyncSender}, Mutex, OnceLock}, thread};
 use eframe::egui;
 
 type Hwnd = *mut c_void;
 type Hinstance = *mut c_void;
 type WndProc = Option<unsafe extern "system" fn(Hwnd,u32,usize,isize)->isize>;
 #[repr(C)] struct WndClass { style:u32, proc:WndProc, cls_extra:i32, wnd_extra:i32, instance:Hinstance, icon:*mut c_void, cursor:*mut c_void, background:*mut c_void, menu:*const u16, class:*const u16 }
-#[repr(C)] struct Msg { hwnd:Hwnd, message:u32, wparam:usize, lparam:isize, time:u32, pt_x:i32, pt_y:i32 }
+#[repr(C)] struct Msg { hwnd:Hwnd, message:u32, wparam:usize, lparam:isize, time:u32, pt_x:i32, pt_y:i32, private:u32 }
 #[repr(C)] struct Entry { pidl:*mut c_void, recursive:i32 }
 #[link(name="user32")] unsafe extern "system" {
  fn RegisterClassW(c:*const WndClass)->u16; fn CreateWindowExW(ex:u32,class:*const u16,name:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:Hwnd,menu:*mut c_void,inst:Hinstance,param:*mut c_void)->Hwnd;
- fn GetMessageW(msg:*mut Msg,hwnd:Hwnd,min:u32,max:u32)->i32; fn TranslateMessage(msg:*const Msg)->i32; fn DispatchMessageW(msg:*const Msg)->isize; fn DefWindowProcW(hwnd:Hwnd,msg:u32,w:usize,l:isize)->isize; fn PostQuitMessage(code:i32);
+ fn GetMessageW(msg:*mut Msg,hwnd:Hwnd,min:u32,max:u32)->i32; fn TranslateMessage(msg:*const Msg)->i32; fn DispatchMessageW(msg:*const Msg)->isize; fn DefWindowProcW(hwnd:Hwnd,msg:u32,w:usize,l:isize)->isize; fn PostQuitMessage(code:i32); fn PostMessageW(hwnd:Hwnd,msg:u32,w:usize,l:isize)->i32; fn DestroyWindow(hwnd:Hwnd)->i32; fn UnregisterClassW(class:*const u16,inst:Hinstance)->i32;
 }
 #[link(name="shell32")] unsafe extern "system" { fn SHChangeNotifyRegister(hwnd:Hwnd,flags:i32,events:i32,msg:u32,count:i32,entries:*const Entry)->u32; fn SHChangeNotifyDeregister(id:u32)->i32; }
+#[link(name="kernel32")] unsafe extern "system" { fn GetModuleHandleW(name:*const u16)->Hinstance; }
 const WM_APP:u32=0x8000; const CHANGE_MSG:u32=WM_APP+41; const WM_DESTROY:u32=2;
-static TARGET:OnceLock<Mutex<Option<(Sender<()>,egui::Context)>>>=OnceLock::new();
+static TARGET:OnceLock<Mutex<Option<(SyncSender<()>,egui::Context)>>>=OnceLock::new();
 unsafe extern "system" fn wndproc(hwnd:Hwnd,msg:u32,w:usize,l:isize)->isize {
- if msg==CHANGE_MSG { if let Some(lock)=TARGET.get() { if let Ok(guard)=lock.lock() { if let Some((tx,ctx))=guard.as_ref() { let _=tx.send(()); ctx.request_repaint(); } } } return 0; }
+ if msg==CHANGE_MSG { if let Some(lock)=TARGET.get() { if let Ok(guard)=lock.lock() { if let Some((tx,ctx))=guard.as_ref() { if tx.try_send(()).is_ok() { ctx.request_repaint(); } } } } return 0; }
  if msg==WM_DESTROY { unsafe { PostQuitMessage(0); } return 0; }
  unsafe { DefWindowProcW(hwnd,msg,w,l) }
 }
-pub fn start(ctx:egui::Context)->Receiver<()> {
- let (tx,rx)=mpsc::channel();
- let _=TARGET.set(Mutex::new(Some((tx,ctx))));
- thread::Builder::new().name("RustRecycle-ShellNotify".into()).spawn(|| unsafe {
+pub struct Listener { pub events:Receiver<()>, ready:Receiver<usize>, hwnd:usize, pub active:bool, pub failed:bool, worker:Option<thread::JoinHandle<()>> }
+impl Listener { pub fn poll(&mut self) { match self.ready.try_recv() { Ok(h)=>{self.hwnd=h; self.active=h!=0; self.failed=h==0;}, Err(mpsc::TryRecvError::Disconnected) if !self.active=>self.failed=true, _=>{} } if self.worker.as_ref().is_some_and(|w|w.is_finished()) { self.active=false; self.failed=true; } } }
+impl Drop for Listener { fn drop(&mut self) { if self.hwnd==0 { self.hwnd=self.ready.recv().unwrap_or(0); } if self.hwnd!=0 { unsafe { PostMessageW(self.hwnd as Hwnd,0x10,0,0); } } if let Some(w)=self.worker.take(){let _=w.join();} if let Some(t)=TARGET.get(){if let Ok(mut g)=t.lock(){*g=None;}} } }
+pub fn start(ctx:egui::Context)->Listener {
+ let (tx,rx)=mpsc::sync_channel(1); let (ready_tx,ready)=mpsc::channel();
+ let wake=ctx.clone(); let target=TARGET.get_or_init(||Mutex::new(None)); if let Ok(mut g)=target.lock(){*g=Some((tx,ctx));}
+ let worker=thread::Builder::new().name("RustRecycle-ShellNotify".into()).spawn(move || unsafe {
+  let _apartment=crate::items::Apartment::new().ok();
+  let inst=GetModuleHandleW(std::ptr::null());
   let class:Vec<u16>="RustRecycleShellNotify".encode_utf16().chain([0]).collect();
-  let wc=WndClass{style:0,proc:Some(wndproc),cls_extra:0,wnd_extra:0,instance:std::ptr::null_mut(),icon:std::ptr::null_mut(),cursor:std::ptr::null_mut(),background:std::ptr::null_mut(),menu:std::ptr::null(),class:class.as_ptr()};
-  if RegisterClassW(&wc)==0 { return; }
-  let hwnd=CreateWindowExW(0,class.as_ptr(),class.as_ptr(),0,0,0,0,0,(-3isize) as Hwnd,std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null_mut());
-  if hwnd.is_null(){return;}
+  let wc=WndClass{style:0,proc:Some(wndproc),cls_extra:0,wnd_extra:0,instance:inst,icon:std::ptr::null_mut(),cursor:std::ptr::null_mut(),background:std::ptr::null_mut(),menu:std::ptr::null(),class:class.as_ptr()};
+  if RegisterClassW(&wc)==0 { let _=ready_tx.send(0); wake.request_repaint(); return; }
+  let hwnd=CreateWindowExW(0,class.as_ptr(),class.as_ptr(),0,0,0,0,0,(-3isize) as Hwnd,std::ptr::null_mut(),inst,std::ptr::null_mut());
+  if hwnd.is_null(){UnregisterClassW(class.as_ptr(),inst); let _=ready_tx.send(0); wake.request_repaint(); return;}
   let entry=Entry{pidl:std::ptr::null_mut(),recursive:1};
   let registration=SHChangeNotifyRegister(hwnd,3,0x7fffffff,CHANGE_MSG,1,&entry);
-  if registration==0{return;}
-  let mut msg=Msg{hwnd:std::ptr::null_mut(),message:0,wparam:0,lparam:0,time:0,pt_x:0,pt_y:0};
+  if registration==0{DestroyWindow(hwnd); UnregisterClassW(class.as_ptr(),inst); let _=ready_tx.send(0); wake.request_repaint(); return;}
+  let _=ready_tx.send(hwnd as usize); wake.request_repaint();
+  let mut msg=Msg{hwnd:std::ptr::null_mut(),message:0,wparam:0,lparam:0,time:0,pt_x:0,pt_y:0,private:0};
   while GetMessageW(&mut msg,std::ptr::null_mut(),0,0)>0 { TranslateMessage(&msg); DispatchMessageW(&msg); }
-  let _=SHChangeNotifyDeregister(registration);
+  let _=SHChangeNotifyDeregister(registration); UnregisterClassW(class.as_ptr(),inst); wake.request_repaint();
  }).ok();
- rx
+ Listener{events:rx,ready,hwnd:0,active:false,failed:worker.is_none(),worker}
 }
