@@ -1,0 +1,116 @@
+use windows::{
+    core::{Interface, PCWSTR, PWSTR},
+    Win32::{System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+    UI::Shell::{SHGetKnownFolderItem, FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT,
+        IShellItem, IShellItem2, IEnumShellItems, BHID_EnumItems, SIGDN_NORMALDISPLAY,
+        SIGDN_DESKTOPABSOLUTEPARSING, IContextMenu, BHID_SFUIObject, CMINVOKECOMMANDINFO},
+    System::Com::CoTaskMemFree},
+};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub id: String,
+    pub name: String,
+    pub original: String,
+    pub kind: String,
+    pub deleted: String,
+    pub size: String,
+    pub bytes: Option<u64>,
+}
+struct Apartment;
+impl Apartment {
+    fn new() -> windows::core::Result<Self> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?; }
+        Ok(Self)
+    }
+}
+impl Drop for Apartment { fn drop(&mut self) { unsafe { CoUninitialize(); } } }
+
+unsafe fn take_string(p: PWSTR) -> String {
+    let s = unsafe { p.to_string() }.unwrap_or_default();
+    unsafe { CoTaskMemFree(Some(p.0.cast())); }
+    s
+}
+fn display(item: &IShellItem, kind: windows::Win32::UI::Shell::SIGDN) -> windows::core::Result<String> {
+    unsafe { Ok(take_string(item.GetDisplayName(kind)?)) }
+}
+fn property(item: &IShellItem2, name: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::PropertiesSystem::{PSGetPropertyKeyFromName, PSFormatForDisplayAlloc, PDFF_DEFAULT};
+    use windows::core::HSTRING;
+    unsafe {
+        let mut key = Default::default();
+        PSGetPropertyKeyFromName(&HSTRING::from(name), &mut key).ok()?;
+        let value = item.GetProperty(&key).ok()?;
+        let p = PSFormatForDisplayAlloc(&key, &value, PDFF_DEFAULT).ok()?;
+        Some(take_string(p))
+    }
+}
+fn bytes(item: &IShellItem2) -> Option<u64> {
+    use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
+    use windows::core::w;
+    unsafe {
+        let mut key = Default::default();
+        PSGetPropertyKeyFromName(w!("System.Size"), &mut key).ok()?;
+        item.GetUInt64(&key).ok()
+    }
+}
+fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) -> windows::core::Result<()> {
+    unsafe {
+        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let iter: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+        loop {
+            let mut slot = [None];
+            let mut count = 0;
+            iter.Next(&mut slot, Some(&mut count)).ok()?;
+            if count == 0 { break; }
+            if let Some(item) = slot[0].take() { f(item)?; }
+        }
+    }
+    Ok(())
+}
+pub fn list() -> Result<Vec<Item>, String> {
+    let result = (|| -> windows::core::Result<Vec<Item>> {
+        let _apartment = Apartment::new()?;
+        let mut items = Vec::new();
+        visit(|item| {
+            let id = display(&item, SIGDN_DESKTOPABSOLUTEPARSING)?;
+            let name = display(&item, SIGDN_NORMALDISPLAY)?;
+            let item2: IShellItem2 = item.cast()?;
+            let n = bytes(&item2);
+            items.push(Item { id, name, original: property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default(),
+                kind: property(&item2, "System.ItemTypeText").unwrap_or_default(),
+                deleted: property(&item2, "System.Recycle.DateDeleted").unwrap_or_default(),
+                size: n.map(crate::model::format_size).unwrap_or_default(), bytes: n });
+            Ok(())
+        })?;
+        Ok(items)
+    })();
+    result.map_err(|e| e.to_string())
+}
+pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
+    let result = (|| -> windows::core::Result<()> {
+        let _apartment = Apartment::new()?;
+        let mut found = Vec::new();
+        visit(|item| {
+            if ids.contains(&display(&item, SIGDN_DESKTOPABSOLUTEPARSING)?) { found.push(item); }
+            Ok(())
+        })?;
+        if found.len() != ids.len() { return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070490u32 as i32))); }
+        for item in found {
+            unsafe {
+                let menu: IContextMenu = item.BindToHandler(None, &BHID_SFUIObject)?;
+                let verb = if restore { b"undelete\0".as_ptr() } else { b"delete\0".as_ptr() };
+                let info = CMINVOKECOMMANDINFO {
+                    cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+                    lpVerb: windows::core::PCSTR(verb),
+                    nShow: 1,
+                    ..Default::default()
+                };
+                menu.InvokeCommand(&info)?;
+            }
+        }
+        Ok(())
+    })();
+    result.map_err(|e| e.to_string())
+}

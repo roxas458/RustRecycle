@@ -2,23 +2,19 @@
 
 A lightweight, open-source Windows Recycle Bin alternative written in Rust.
 
-## 0.1.0 — Native Recycle Bin & Core Foundation
+## 0.1.0 — Native File Enumeration & Restoration Integration
 
-Early development. The initial GUI queries real Windows Recycle Bin statistics, supports refresh, light/dark themes and confirmed emptying via Shell API. Browsing and restoring individual items currently opens Windows Explorer. Native item enumeration and restoration are planned, not implemented.
+Development snapshot. Uses Windows Shell COM to enumerate the actual Recycle Bin, read item properties and request restore/delete through Shell context verbs. Includes selection, search, type filtering, sorting, confirmation, virtualized rows and Russian/English interface labels. Operations run on a background thread. No direct writes to the internal recycle storage.
 
-## Build
+Windows compilation and runtime are **not verified**. Shell verbs, property APIs, identity stability, cancellation and partial failures need validation on Windows. Date display is localized by Windows; date sorting and complete error localization are pending. Test destructive operations only in a disposable VM with test files.
 
-Windows 10/11 x64, stable Rust (edition 2024), MSVC build tools.
+## Manual build
+
+Windows 10/11 x64, stable Rust, MSVC build tools.
 
     cargo build --release
     cargo test
 
-Windows compilation and runtime behavior have not yet been verified. Test destructive operations only in a disposable Windows VM with test files.
-
-## Architecture
-
-- model: statistics and formatting
-- shell: native Windows Shell calls
-- ui: egui desktop interface and background operations
+No automatic build workflow is configured.
 
 MIT license.
