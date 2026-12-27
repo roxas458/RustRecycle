@@ -15,6 +15,9 @@ impl Default for Settings {
 pub struct RecycleApp {
     rows: Vec<Item>, selected: HashSet<String>, search: String, kind: String,
     ctx: egui::Context,
+    applied_theme: Option<bool>,
+    visible_indices: Vec<usize>, filter_key: Option<(String, String, usize, bool)>,
+    total_bytes: u64, unknown_sizes: usize,
     pending: Option<Receiver<(Result<Vec<Item>, String>, Option<String>)>>,
     error: Option<String>, confirm: Option<Action>, settings: Settings,
     sort: usize, reverse: bool, last_refresh: Instant, selected_item: Option<String>,
@@ -26,7 +29,7 @@ impl RecycleApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let mut app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
-            ctx: cc.egui_ctx.clone(), pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
+            ctx: cc.egui_ctx.clone(), applied_theme: None, visible_indices: Vec::new(), filter_key: None, total_bytes: 0, unknown_sizes: 0, pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
             last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None, thumbnails: HashMap::new(), thumbnail_order: VecDeque::new(), icons: HashMap::new(), icon_order: VecDeque::new(), icon_rx: None };
         app.run(Action::Refresh); app
     }
@@ -61,6 +64,9 @@ impl eframe::App for RecycleApp {
                     match result {
                         Ok(rows) => {
                             self.rows = rows;
+                            self.filter_key = None;
+                            self.total_bytes = self.rows.iter().filter_map(|r| r.bytes).fold(0u64, u64::saturating_add);
+                            self.unknown_sizes = self.rows.iter().filter(|r| r.bytes.is_none()).count();
                             let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
                             self.selected.retain(|id| ids.contains(id.as_str()));
                             self.icons.retain(|id,_| ids.contains(id.as_str()));
@@ -121,9 +127,15 @@ impl eframe::App for RecycleApp {
         }
         let ru = self.settings.russian;
         let t = |en: &'static str, r: &'static str| if ru { r } else { en };
+        if self.applied_theme != Some(self.settings.dark) {
+        self.applied_theme = Some(self.settings.dark);
         let mut visuals = if self.settings.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         visuals.selection.bg_fill = if self.settings.dark { egui::Color32::from_rgb(35, 83, 91) } else { egui::Color32::from_rgb(190, 225, 228) };
         visuals.panel_fill = if self.settings.dark { egui::Color32::from_rgb(24,27,30) } else { egui::Color32::from_rgb(248,249,250) };
+        visuals.override_text_color = Some(if self.settings.dark { egui::Color32::from_rgb(231,235,239) } else { egui::Color32::from_rgb(30,34,40) });
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
+        visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
+        visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
         ctx.set_visuals(visuals);
         ctx.style_mut(|s| {
             s.spacing.item_spacing = egui::vec2(10.0, 8.0);
@@ -134,6 +146,7 @@ impl eframe::App for RecycleApp {
             s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
         });
 
+        }
         // Keyboard shortcuts: F5 refresh, Ctrl+A select filtered rows, Esc clear selection,
         // Delete asks for confirmation before permanent deletion.
         let mut refresh = false; let mut select_all = false; let mut clear = false; let mut delete = false;
@@ -175,15 +188,25 @@ impl eframe::App for RecycleApp {
             });
         });
 
-        let total_bytes = self.rows.iter().filter_map(|r| r.bytes).fold(0u64, u64::saturating_add);
-        let unknown_sizes = self.rows.iter().filter(|r| r.bytes.is_none()).count();
-        let q = self.search.to_lowercase(); let k = self.kind.to_lowercase();
-        let mut visible: Vec<&Item> = self.rows.iter().filter(|r| (r.name.to_lowercase().contains(&q) || r.original.to_lowercase().contains(&q)) && r.kind.to_lowercase().contains(&k)).collect();
-        visible.sort_by(|a,b| {
-            let order = match self.sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), 4 => a.deleted_ticks.cmp(&b.deleted_ticks), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) };
-            if self.reverse { order.reverse() } else { order }
-        });
-        if select_all && !ctx.wants_keyboard_input() && idle { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
+        let total_bytes = self.total_bytes;
+        let unknown_sizes = self.unknown_sizes;
+        let dirty = self.filter_key.as_ref().is_none_or(|(q,k,s,r)| q != &self.search || k != &self.kind || *s != self.sort || *r != self.reverse);
+        if dirty {
+            let q = self.search.to_lowercase(); let k = self.kind.to_lowercase();
+            self.visible_indices.clear();
+            self.visible_indices.extend(self.rows.iter().enumerate().filter(|(_,r)| (q.is_empty() || r.name.to_lowercase().contains(&q) || r.original.to_lowercase().contains(&q)) && (k.is_empty() || r.kind.to_lowercase().contains(&k))).map(|(i,_)| i));
+            let rows = &self.rows;
+            let sort = self.sort;
+            let reverse = self.reverse;
+            self.visible_indices.sort_unstable_by(|&a,&b| {
+                let (a,b) = (&rows[a],&rows[b]);
+                let order = match sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), 4 => a.deleted_ticks.cmp(&b.deleted_ticks), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) }.then_with(|| a.id.cmp(&b.id));
+                if reverse { order.reverse() } else { order }
+            });
+            self.filter_key = Some((self.search.clone(),self.kind.clone(),self.sort,self.reverse));
+        }
+        let visible = &self.visible_indices;
+        if select_all && !ctx.wants_keyboard_input() && idle { self.selected.extend(visible.iter().map(|&i| self.rows[i].id.clone())); }
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -199,6 +222,7 @@ impl eframe::App for RecycleApp {
             });
         });
 
+        let mut empty_refresh = false;
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.settings.show_details && !self.rows.is_empty() {
                 egui::SidePanel::right("details_panel").resizable(true).default_width(260.0).width_range(180.0..=400.0).show_inside(ui, |panel| {
@@ -237,7 +261,7 @@ impl eframe::App for RecycleApp {
                         ui.label(egui::RichText::new(if self.rows.is_empty() { t("Deleted files will appear here.","Удалённые файлы будут отображаться здесь.") } else { t("Try changing your search or filters.","Измените поисковый запрос или фильтры.") }).color(if self.settings.dark { egui::Color32::from_rgb(180,190,195) } else { egui::Color32::from_rgb(75,85,90) }));
                         if self.rows.is_empty() && self.pending.is_none() {
                             ui.add_space(10.0);
-                            if ui.button(t("↻ Refresh","↻ Обновить")).clicked() { self.run(Action::Refresh); }
+                            if ui.button(t("↻ Refresh","↻ Обновить")).clicked() { empty_refresh = true; }
                         }
                     });
                 });
@@ -255,7 +279,7 @@ impl eframe::App for RecycleApp {
                         }
                     }).body(|body| {
                         body.rows(36.0, visible.len(), |mut table_row| {
-                            let row = visible[table_row.index()];
+                            let row = &self.rows[visible[table_row.index()]];
                             table_row.col(|ui| {
                             let mut checked = self.selected.contains(&row.id);
                             if ui.add_enabled(idle, egui::Checkbox::without_text(&mut checked)).changed() {
@@ -294,6 +318,7 @@ impl eframe::App for RecycleApp {
             }
         });
 
+        if empty_refresh { self.run(Action::Refresh); }
         egui::Window::new(t("Settings", "Настройки")).id(egui::Id::new("settings")).open(&mut self.settings_open).resizable(false).show(ctx, |ui| {
             ui.heading(t("Appearance","Внешний вид"));
             ui.checkbox(&mut self.settings.dark, t("Dark theme", "Тёмная тема"));
@@ -330,6 +355,6 @@ impl eframe::App for RecycleApp {
                 });
             });
         }
-        if self.settings.auto_refresh { ctx.request_repaint_after(Duration::from_secs(self.settings.refresh_seconds.clamp(5,60))); }
+        if self.settings.auto_refresh && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) { ctx.request_repaint_after(Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)).saturating_sub(self.last_refresh.elapsed())); }
     }
 }
