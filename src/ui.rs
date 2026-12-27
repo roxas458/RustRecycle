@@ -16,13 +16,14 @@ pub struct RecycleApp {
     pending: Option<Receiver<(Result<Vec<Item>, String>, Option<String>)>>,
     error: Option<String>, confirm: Option<Action>, settings: Settings,
     sort: usize, reverse: bool, last_refresh: Instant, selected_item: Option<String>,
+    settings_open: bool, preview_id: Option<String>, preview_rx: Option<Receiver<(String, Option<crate::preview::Pixels>)>>, preview_texture: Option<egui::TextureHandle>,
 }
 impl RecycleApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let mut app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
             pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
-            last_refresh: Instant::now(), selected_item: None };
+            last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None };
         app.run(Action::Refresh); app
     }
     fn run(&mut self, action: Action) {
@@ -60,6 +61,28 @@ impl eframe::App for RecycleApp {
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
             }
         }
+        if let Some(rx) = &self.preview_rx {
+            match rx.try_recv() {
+                Ok((id, pixels)) => {
+                    self.preview_rx = None;
+                    if self.selected_item.as_ref() == Some(&id) {
+                        self.preview_texture = pixels.map(|p| ctx.load_texture("shell-preview", egui::ColorImage::from_rgba_unmultiplied([p.width,p.height], &p.rgba), egui::TextureOptions::LINEAR));
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => { self.preview_rx = None; }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+            }
+        }
+        if self.preview_id != self.selected_item && self.preview_rx.is_none() {
+            self.preview_id = self.selected_item.clone(); self.preview_texture = None;
+            if let Some(id) = self.selected_item.clone() {
+                let (tx, rx) = mpsc::channel(); self.preview_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let image = crate::preview::load(&id, true).or_else(|_| crate::preview::load(&id, false)).ok();
+                    let _ = tx.send((id, image));
+                });
+            }
+        }
         let ru = self.settings.russian;
         let t = |en: &'static str, r: &'static str| if ru { r } else { en };
         ctx.set_visuals(if self.settings.dark { egui::Visuals::dark() } else { egui::Visuals::light() });
@@ -75,11 +98,12 @@ impl eframe::App for RecycleApp {
         });
         if refresh { self.run(Action::Refresh); }
         if clear { self.selected.clear(); self.selected_item = None; }
-        if delete && !self.selected.is_empty() && self.confirm.is_none() { self.confirm = Some(Action::Delete); }
+        if delete && !ctx.wants_keyboard_input() && self.pending.is_none() && !self.selected.is_empty() && self.confirm.is_none() { self.confirm = Some(Action::Delete); }
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("RustRecycle");
+                if ui.button(t("Settings","Настройки")).clicked() { self.settings_open = !self.settings_open; }
                 ui.separator();
                 if ui.button(t("Refresh", "Обновить")).clicked() { self.run(Action::Refresh); }
                 if ui.add_enabled(!self.selected.is_empty(), egui::Button::new(t("Restore", "Восстановить"))).clicked() { self.confirm = Some(Action::Restore); }
@@ -98,12 +122,12 @@ impl eframe::App for RecycleApp {
         });
 
         let q = self.search.to_lowercase(); let k = self.kind.to_lowercase();
-        let mut visible: Vec<Item> = self.rows.iter().filter(|r| (r.name.to_lowercase().contains(&q) || r.original.to_lowercase().contains(&q)) && r.kind.to_lowercase().contains(&k)).cloned().collect();
+        let mut visible: Vec<&Item> = self.rows.iter().filter(|r| (r.name.to_lowercase().contains(&q) || r.original.to_lowercase().contains(&q)) && r.kind.to_lowercase().contains(&k)).collect();
         visible.sort_by(|a,b| {
             let order = match self.sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) };
             if self.reverse { order.reverse() } else { order }
         });
-        if select_all { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
+        if select_all && !ctx.wants_keyboard_input() && self.confirm.is_none() { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -120,11 +144,11 @@ impl eframe::App for RecycleApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.columns(if self.settings.show_details { 2 } else { 1 }, |cols| {
                 let table_ui = &mut cols[0];
-                egui::ScrollArea::both().show(table_ui, |ui| {
+                egui::ScrollArea::both().show_rows(table_ui, 24.0, visible.len(), |ui, range| {
                     egui::Grid::new("recycle_table").striped(true).min_col_width(70.0).show(ui, |ui| {
                         ui.strong(""); ui.strong(t("Name","Имя")); ui.strong(t("Original location","Исходное расположение"));
                         ui.strong(t("Deleted","Удалён")); ui.strong(t("Type","Тип")); ui.strong(t("Size","Размер")); ui.end_row();
-                        for row in &visible {
+                        for row in &visible[range] {
                             let mut checked = self.selected.contains(&row.id);
                             if ui.checkbox(&mut checked, "").changed() {
                                 if checked { self.selected.insert(row.id.clone()); } else { self.selected.remove(&row.id); }
@@ -149,13 +173,15 @@ impl eframe::App for RecycleApp {
                         panel.label(format!("{}: {}", t("Deleted","Удалён"), item.deleted));
                         panel.label(format!("{}: {}", t("Type","Тип"), item.kind));
                         panel.label(format!("{}: {}", t("Size","Размер"), item.size));
-                        panel.small(t("Image preview and native shell icons are planned for a follow-up integration.", "Предпросмотр изображений и системные значки будут добавлены в следующем обновлении."));
+                        if let Some(texture) = &self.preview_texture {
+                            if self.preview_id.as_ref() == Some(&item.id) { panel.image(texture); }
+                        } else { panel.small(t("Preview unavailable or loading", "Предпросмотр недоступен или загружается")); }
                     } else { panel.label(t("Select an item to see details.", "Выберите файл для просмотра сведений.")); }
                 }
             });
         });
 
-        egui::Window::new(t("Settings", "Настройки")).id(egui::Id::new("settings")).resizable(false).show(ctx, |ui| {
+        egui::Window::new(t("Settings", "Настройки")).id(egui::Id::new("settings")).open(&mut self.settings_open).resizable(false).show(ctx, |ui| {
             ui.checkbox(&mut self.settings.dark, t("Dark theme", "Тёмная тема"));
             ui.checkbox(&mut self.settings.russian, t("Russian language", "Русский язык"));
             ui.checkbox(&mut self.settings.auto_refresh, t("Auto-refresh", "Автообновление"));
@@ -172,7 +198,7 @@ impl eframe::App for RecycleApp {
                 });
                 ui.horizontal(|ui| {
                     if ui.button(t("Cancel","Отмена")).clicked() { self.confirm = None; }
-                    if ui.button(t("Continue","Продолжить")).clicked() { self.confirm = None; self.run(action); }
+                    if ui.add_enabled(self.pending.is_none(), egui::Button::new(t("Continue","Продолжить"))).clicked() { self.confirm = None; self.run(action); }
                 });
             });
         }

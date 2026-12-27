@@ -3,6 +3,7 @@ mod model;
 #[cfg(windows)] mod shell;
 #[cfg(windows)] mod items;
 #[cfg(windows)] mod ui;
+#[cfg(windows)] mod preview;
 #[cfg(windows)]
 fn main() -> eframe::Result<()> {
     eframe::run_native("RustRecycle", eframe::NativeOptions {

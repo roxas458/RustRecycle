@@ -7,7 +7,7 @@ description = "Native Windows Recycle Bin interface"
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "persistence"] }
-windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Ole"] }
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Ole", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 serde = { version = "1", features = ["derive"] }
 
 [profile.release]

@@ -18,9 +18,9 @@ pub struct Item {
     pub size: String,
     pub bytes: Option<u64>,
 }
-struct Apartment;
+pub(crate) struct Apartment;
 impl Apartment {
-    fn new() -> windows::core::Result<Self> {
+    pub(crate) fn new() -> windows::core::Result<Self> {
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?; }
         Ok(Self)
     }
@@ -32,7 +32,7 @@ unsafe fn take_string(p: PWSTR) -> String {
     unsafe { CoTaskMemFree(Some(p.0.cast())); }
     s
 }
-fn display(item: &IShellItem, kind: windows::Win32::UI::Shell::SIGDN) -> windows::core::Result<String> {
+pub(crate) fn display(item: &IShellItem, kind: windows::Win32::UI::Shell::SIGDN) -> windows::core::Result<String> {
     unsafe { Ok(take_string(item.GetDisplayName(kind)?)) }
 }
 fn property(item: &IShellItem2, name: &str) -> Option<String> {
@@ -55,7 +55,7 @@ fn bytes(item: &IShellItem2) -> Option<u64> {
         item.GetUInt64(&key).ok()
     }
 }
-fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) -> windows::core::Result<()> {
+pub(crate) fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) -> windows::core::Result<()> {
     unsafe {
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
         let iter: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
@@ -89,6 +89,7 @@ pub fn list() -> Result<Vec<Item>, String> {
     result.map_err(|e| e.to_string())
 }
 pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
+    if ids.is_empty() { return Ok(()); }
     let result = (|| -> windows::core::Result<()> {
         let _apartment = Apartment::new()?;
         let mut found = Vec::new();
@@ -97,6 +98,17 @@ pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
             Ok(())
         })?;
         if found.len() != ids.len() { return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070490u32 as i32))); }
+        // Conservative preflight: do not overwrite existing destinations.
+        if restore {
+            for item in &found {
+                let item2: IShellItem2 = item.cast()?;
+                let parent = property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default();
+                let name = display(item, SIGDN_NORMALDISPLAY)?;
+                if parent.is_empty() || std::path::Path::new(&parent).join(name).try_exists().unwrap_or(true) {
+                    return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070050u32 as i32)));
+                }
+            }
+        }
         for item in found {
             unsafe {
                 let menu: IContextMenu = item.BindToHandler(None, &BHID_SFUIObject)?;
