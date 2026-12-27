@@ -111,9 +111,9 @@ pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
     let result = (|| -> windows::core::Result<()> {
         let _apartment = Apartment::new()?;
         let mut found = Vec::new();
-        visit(|item| {
+        visit_until(|item| {
             if ids.contains(&display(&item, SIGDN_DESKTOPABSOLUTEPARSING)?) { found.push(item); }
-            Ok(())
+            Ok(found.len() == ids.len())
         })?;
         if found.len() != ids.len() { return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070490u32 as i32))); }
         // Conservative preflight: do not overwrite existing destinations.

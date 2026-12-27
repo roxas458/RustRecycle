@@ -21,12 +21,13 @@ unsafe extern "system" fn wndproc(hwnd:Hwnd,msg:u32,w:usize,l:isize)->isize {
  if msg==WM_DESTROY { unsafe { PostQuitMessage(0); } return 0; }
  unsafe { DefWindowProcW(hwnd,msg,w,l) }
 }
-pub struct Listener { pub events:Receiver<()>, ready:Receiver<usize>, hwnd:usize, pub active:bool, pub failed:bool, worker:Option<thread::JoinHandle<()>> }
+pub struct Listener { pub events:Receiver<()>, ready:Receiver<usize>, hwnd:usize, pub active:bool, pub failed:bool, worker:Option<thread::JoinHandle<()>>, stop:std::sync::Arc<std::sync::atomic::AtomicBool> }
 impl Listener { pub fn poll(&mut self) { match self.ready.try_recv() { Ok(h)=>{self.hwnd=h; self.active=h!=0; self.failed=h==0;}, Err(mpsc::TryRecvError::Disconnected) if !self.active=>self.failed=true, _=>{} } if self.worker.as_ref().is_some_and(|w|w.is_finished()) { self.active=false; self.failed=true; self.hwnd=0; } } }
-impl Drop for Listener { fn drop(&mut self) { if self.hwnd==0 { self.hwnd=self.ready.recv_timeout(std::time::Duration::from_millis(250)).unwrap_or(0); } if self.hwnd!=0 { unsafe { PostMessageW(self.hwnd as Hwnd,0x10,0,0); } } if let Some(w)=self.worker.take(){if w.is_finished(){let _=w.join();}} if let Some(t)=TARGET.get(){if let Ok(mut g)=t.lock(){*g=None;}} } }
+impl Drop for Listener { fn drop(&mut self) { self.stop.store(true,std::sync::atomic::Ordering::Release); if self.hwnd==0 && !self.failed { self.hwnd=self.ready.recv_timeout(std::time::Duration::from_millis(250)).unwrap_or(0); } if self.hwnd!=0 { unsafe { PostMessageW(self.hwnd as Hwnd,0x10,0,0); } } if let Some(w)=self.worker.take(){if w.is_finished(){let _=w.join();}} if let Some(t)=TARGET.get(){if let Ok(mut g)=t.lock(){*g=None;}} } }
 pub fn start(ctx:egui::Context)->Listener {
  let (tx,rx)=mpsc::sync_channel(1); let (ready_tx,ready)=mpsc::channel();
  let wake=ctx.clone(); let target=TARGET.get_or_init(||Mutex::new(None)); if let Ok(mut g)=target.lock(){*g=Some((tx,ctx));}
+ let stop=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)); let worker_stop=stop.clone();
  let worker=thread::Builder::new().name("RustRecycle-ShellNotify".into()).spawn(move || unsafe {
   let _apartment=crate::items::Apartment::new().ok();
   let inst=GetModuleHandleW(std::ptr::null());
@@ -44,8 +45,8 @@ pub fn start(ctx:egui::Context)->Listener {
   if registration==0{DestroyWindow(hwnd); UnregisterClassW(class.as_ptr(),inst); let _=ready_tx.send(0); wake.request_repaint(); return;}
   if ready_tx.send(hwnd as usize).is_err() { SHChangeNotifyDeregister(registration); DestroyWindow(hwnd); UnregisterClassW(class.as_ptr(),inst); return; } wake.request_repaint();
   let mut msg=Msg{hwnd:std::ptr::null_mut(),message:0,wparam:0,lparam:0,time:0,pt_x:0,pt_y:0,private:0};
-  while GetMessageW(&mut msg,std::ptr::null_mut(),0,0)>0 { TranslateMessage(&msg); DispatchMessageW(&msg); }
-  let _=SHChangeNotifyDeregister(registration); UnregisterClassW(class.as_ptr(),inst); wake.request_repaint();
+  while !worker_stop.load(std::sync::atomic::Ordering::Acquire) && GetMessageW(&mut msg,std::ptr::null_mut(),0,0)>0 { TranslateMessage(&msg); DispatchMessageW(&msg); }
+  let _=SHChangeNotifyDeregister(registration); DestroyWindow(hwnd); UnregisterClassW(class.as_ptr(),inst); wake.request_repaint();
  }).ok();
- Listener{events:rx,ready,hwnd:0,active:false,failed:worker.is_none(),worker}
+ Listener{events:rx,ready,hwnd:0,active:false,failed:worker.is_none(),worker,stop}
 }

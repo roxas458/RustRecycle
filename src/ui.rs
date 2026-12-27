@@ -106,13 +106,13 @@ impl eframe::App for RecycleApp {
                         self.thumbnail_order.push_back(id.clone()); self.thumbnails.insert(id, self.preview_texture.clone());
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => { self.preview_rx = None; }
+                Err(mpsc::TryRecvError::Disconnected) => { self.preview_rx = None; self.preview_texture = None; }
                 Err(mpsc::TryRecvError::Empty) => {},
             }
         }
         if !self.settings.show_details { self.preview_texture = None; self.preview_id = None; if !self.thumbnails.is_empty() { self.thumbnails = HashMap::new(); self.thumbnail_order = VecDeque::new(); } }
         if !self.settings.show_icons && !self.icons.is_empty() { self.icons = HashMap::new(); self.icon_order = VecDeque::new(); }
-        if self.settings.show_details && self.preview_id != self.selected_item && self.preview_rx.is_none() {
+        if self.pending.is_none() && self.settings.show_details && self.preview_id != self.selected_item && self.preview_rx.is_none() {
             self.preview_id = self.selected_item.clone(); self.preview_texture = None;
             if let Some(id) = self.selected_item.clone() {
                 if let Some(cached) = self.thumbnails.get(&id) { self.preview_texture = cached.clone(); } else {
@@ -131,7 +131,7 @@ impl eframe::App for RecycleApp {
                 Ok((id, pixels)) => {
                     self.icon_rx = None;
                     if self.settings.show_icons && self.rows.iter().any(|r| r.id == id) {
-                    if self.icons.len() >= 256 {
+                    if self.icons.len() >= 128 {
                         if let Some(old) = self.icon_order.pop_front() { self.icons.remove(&old); }
                     }
                     let texture = pixels.map(|p| ctx.load_texture("shell-icon", egui::ColorImage::from_rgba_unmultiplied([p.width,p.height], &p.rgba), egui::TextureOptions::LINEAR));
@@ -313,7 +313,7 @@ impl eframe::App for RecycleApp {
                                     ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(22.0,22.0)));
                                 } else {
                                     ui.allocate_space(egui::vec2(18.0,18.0));
-                                    if self.icon_rx.is_none() && !self.icons.contains_key(&row.id) {
+                                    if idle && self.icon_rx.is_none() && !self.icons.contains_key(&row.id) {
                                         let id = row.id.clone(); let (tx, rx) = mpsc::channel(); self.icon_rx = Some(rx);
                                         let ctx = ctx.clone();
                                         std::thread::spawn(move || { let _wake = WakeOnDrop(ctx.clone()); let image = crate::preview::load(&id, false).ok(); let _ = tx.send((id,image)); ctx.request_repaint(); });
