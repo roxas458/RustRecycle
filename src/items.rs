@@ -71,11 +71,11 @@ pub(crate) fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) 
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
         let iter: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
         loop {
-            let mut slot = [None];
+            let mut slot: [Option<IShellItem>; 16] = Default::default();
             let mut count = 0;
             iter.Next(&mut slot, Some(&mut count))?;
             if count == 0 { break; }
-            if let Some(item) = slot[0].take() { f(item)?; }
+            for item in slot.into_iter().flatten() { f(item)?; }
         }
     }
     Ok(())

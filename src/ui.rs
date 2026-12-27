@@ -15,7 +15,7 @@ impl Default for Settings {
 pub struct RecycleApp {
     rows: Vec<Item>, selected: HashSet<String>, search: String, kind: String,
     ctx: egui::Context,
-    applied_theme: Option<bool>,
+    applied_theme: Option<bool>, startup_pending: bool,
     visible_indices: Vec<usize>, filter_key: Option<(String, String, usize, bool)>,
     total_bytes: u64, unknown_sizes: usize,
     pending: Option<Receiver<(Result<Vec<Item>, String>, Option<String>)>>,
@@ -28,10 +28,10 @@ pub struct RecycleApp {
 impl RecycleApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
-        let mut app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
-            ctx: cc.egui_ctx.clone(), applied_theme: None, visible_indices: Vec::new(), filter_key: None, total_bytes: 0, unknown_sizes: 0, pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
+        let app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
+            ctx: cc.egui_ctx.clone(), applied_theme: None, startup_pending: true, visible_indices: Vec::new(), filter_key: None, total_bytes: 0, unknown_sizes: 0, pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
             last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None, thumbnails: HashMap::new(), thumbnail_order: VecDeque::new(), icons: HashMap::new(), icon_order: VecDeque::new(), icon_rx: None };
-        app.run(Action::Refresh); app
+        app
     }
     fn run(&mut self, action: Action) {
         if self.pending.is_some() { return; }
@@ -54,6 +54,7 @@ impl eframe::App for RecycleApp {
         eframe::set_value(storage, "settings", &self.settings);
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.startup_pending { self.startup_pending = false; self.run(Action::Refresh); }
         if self.settings.auto_refresh && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
             self.run(Action::Refresh);
         }
@@ -65,6 +66,12 @@ impl eframe::App for RecycleApp {
                         Ok(rows) => {
                             self.rows = rows;
                             self.filter_key = None;
+                            if self.rows.is_empty() {
+                                self.visible_indices = Vec::new(); self.selected = HashSet::new();
+                                self.icons = HashMap::new(); self.icon_order = VecDeque::new();
+                                self.thumbnails = HashMap::new(); self.thumbnail_order = VecDeque::new();
+                                self.preview_texture = None; self.preview_id = None;
+                            }
                             self.total_bytes = self.rows.iter().filter_map(|r| r.bytes).fold(0u64, u64::saturating_add);
                             self.unknown_sizes = self.rows.iter().filter(|r| r.bytes.is_none()).count();
                             let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
@@ -96,8 +103,8 @@ impl eframe::App for RecycleApp {
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_secs(2)),
             }
         }
-        if !self.settings.show_details { self.preview_texture = None; self.preview_id = None; self.thumbnails.clear(); self.thumbnail_order.clear(); }
-        if !self.settings.show_icons { self.icons.clear(); self.icon_order.clear(); }
+        if !self.settings.show_details { self.preview_texture = None; self.preview_id = None; if !self.thumbnails.is_empty() { self.thumbnails = HashMap::new(); self.thumbnail_order = VecDeque::new(); } }
+        if !self.settings.show_icons && !self.icons.is_empty() { self.icons = HashMap::new(); self.icon_order = VecDeque::new(); }
         if self.settings.show_details && self.preview_id != self.selected_item && self.preview_rx.is_none() {
             self.preview_id = self.selected_item.clone(); self.preview_texture = None;
             if let Some(id) = self.selected_item.clone() {
@@ -115,11 +122,13 @@ impl eframe::App for RecycleApp {
             match rx.try_recv() {
                 Ok((id, pixels)) => {
                     self.icon_rx = None;
+                    if self.settings.show_icons && self.rows.iter().any(|r| r.id == id) {
                     if self.icons.len() >= 64 {
                         if let Some(old) = self.icon_order.pop_front() { self.icons.remove(&old); }
                     }
                     let texture = pixels.map(|p| ctx.load_texture("shell-icon", egui::ColorImage::from_rgba_unmultiplied([p.width,p.height], &p.rgba), egui::TextureOptions::LINEAR));
                     self.icon_order.push_back(id.clone()); self.icons.insert(id, texture);
+                    }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => { self.icon_rx = None; }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_secs(2)),
