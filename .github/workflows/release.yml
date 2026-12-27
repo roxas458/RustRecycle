@@ -45,4 +45,5 @@ jobs:
           set -euo pipefail
           test -s dist/RustRecycle-0.1.1-Portable-x64.zip
           test -s dist/RustRecycle-0.1.1-Setup-x64.exe
-          gh release create v0.1.1 dist/RustRecycle-0.1.1-Portable-x64.zip dist/RustRecycle-0.1.1-Setup-x64.exe --target "$BUILD_SHA" --title "RustRecycle 0.1.1 — Stability Update" --latest --notes "Shell notification, restore safety, resource cleanup, sorting and UI stability improvements. Windows 10/11 x64."
+          gh release view v0.1.1 >/dev/null
+          gh release upload v0.1.1 dist/RustRecycle-0.1.1-Portable-x64.zip dist/RustRecycle-0.1.1-Setup-x64.exe --clobber
