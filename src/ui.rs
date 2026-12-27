@@ -62,7 +62,7 @@ impl eframe::App for RecycleApp {
         while self.shell_events.events.try_recv().is_ok() { self.shell_dirty = true; }
         if self.shell_dirty && self.pending.is_none() && self.confirm.is_none() && self.last_refresh.elapsed() >= Duration::from_millis(350) { self.shell_dirty = false; self.run(Action::Refresh); }
         if self.shell_dirty && self.pending.is_none() && self.confirm.is_none() { ctx.request_repaint_after(Duration::from_millis(350)); }
-        if (self.settings.auto_refresh || self.shell_events.failed) && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
+        if (self.settings.auto_refresh || self.shell_events.failed) && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)) && self.pending.is_none() && self.confirm.is_none() {
             self.run(Action::Refresh);
         }
         if let Some(rx) = &self.pending {
@@ -374,6 +374,6 @@ impl eframe::App for RecycleApp {
                 });
             });
         }
-        if (self.settings.auto_refresh || self.shell_events.failed) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) { ctx.request_repaint_after(Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)).saturating_sub(self.last_refresh.elapsed())); }
+        if (self.settings.auto_refresh || self.shell_events.failed) && self.pending.is_none() && self.confirm.is_none() { ctx.request_repaint_after(Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)).saturating_sub(self.last_refresh.elapsed())); }
     }
 }
