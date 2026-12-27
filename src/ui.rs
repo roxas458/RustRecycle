@@ -12,11 +12,11 @@ impl Drop for WakeOnDrop { fn drop(&mut self) { self.0.request_repaint(); } }
 #[serde(default)]
 struct Settings { dark: bool, russian: bool, auto_refresh: bool, refresh_seconds: u64, show_details: bool, show_icons: bool }
 impl Default for Settings {
-    fn default() -> Self { Self { dark: true, russian: false, auto_refresh: true, refresh_seconds: 30, show_details: true, show_icons: true } }
+    fn default() -> Self { Self { dark: true, russian: false, auto_refresh: false, refresh_seconds: 30, show_details: true, show_icons: true } }
 }
 pub struct RecycleApp {
     rows: Vec<Item>, selected: HashSet<String>, search: String, kind: String,
-    ctx: egui::Context,
+    ctx: egui::Context, shell_events: Receiver<()>,
     applied_theme: Option<bool>, startup_pending: bool,
     visible_indices: Vec<usize>, filter_key: Option<(String, String, usize, bool)>,
     total_bytes: u64, unknown_sizes: usize,
@@ -31,7 +31,7 @@ impl RecycleApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
-            ctx: cc.egui_ctx.clone(), applied_theme: None, startup_pending: true, visible_indices: Vec::new(), filter_key: None, total_bytes: 0, unknown_sizes: 0, pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
+            ctx: cc.egui_ctx.clone(), shell_events: crate::shell_notifications::start(cc.egui_ctx.clone()), applied_theme: None, startup_pending: true, visible_indices: Vec::new(), filter_key: None, total_bytes: 0, unknown_sizes: 0, pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
             last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None, thumbnails: HashMap::new(), thumbnail_order: VecDeque::new(), icons: HashMap::new(), icon_order: VecDeque::new(), icon_rx: None };
         app
     }
@@ -58,6 +58,9 @@ impl eframe::App for RecycleApp {
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.startup_pending { self.startup_pending = false; self.run(Action::Refresh); }
+        let mut shell_changed = false;
+        while self.shell_events.try_recv().is_ok() { shell_changed = true; }
+        if shell_changed && self.pending.is_none() && self.confirm.is_none() { self.run(Action::Refresh); }
         if self.settings.auto_refresh && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
             self.run(Action::Refresh);
         }

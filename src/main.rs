@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod model;
 #[cfg(windows)] mod shell;
+#[cfg(windows)] mod shell_notifications;
 #[cfg(windows)] mod items;
 #[cfg(windows)] mod ui;
 #[cfg(windows)] mod preview;

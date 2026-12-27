@@ -2,13 +2,8 @@
 
 Native Windows Recycle Bin interface in Rust. MIT license.
 
-## 0.1.0 — Final UI & UX Overhaul
+## 0.1.0 — Native Shell Notifications & Final Optimization
 
-Development snapshot: revised toolbar, light/dark palette, resizable virtualized table, adjustable preview panel, empty states, known-size summary, file icon preference and settings reset. Native Shell integration and reversible desktop menu scripts are included. Conflict handling still blocks detected conflicts rather than offering native rename/replace. System Recycle Bin replacement is not implemented. OS-generated metadata and error strings follow Windows localization.
+Uses a dedicated message-only window to receive Shell change notifications and trigger refreshes. Periodic auto-refresh is disabled by default; users can explicitly enable the fallback in settings. Notification registration is best-effort; if registration fails, manual refresh remains available.
 
-## Manual Windows x64 build
-
-    cargo build --release --target x86_64-pc-windows-msvc
-    cargo test --target x86_64-pc-windows-msvc
-
-Requires stable Rust, MSVC and Windows SDK. After building, use scripts/PackagePortable.ps1 or installer/RustRecycle.iss. No build or runtime test has been performed; verify UI and native operations with disposable files in a Windows VM. No performance measurements are available.
+No build or runtime validation has been run for this snapshot. Verify notification coverage, shutdown behavior, Windows 10/11 compatibility, and resource usage before release. GitHub Actions is manual-dispatch only.
