@@ -12,12 +12,12 @@ type WndProc = Option<unsafe extern "system" fn(Hwnd,u32,usize,isize)->isize>;
  fn RegisterClassW(c:*const WndClass)->u16; fn CreateWindowExW(ex:u32,class:*const u16,name:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:Hwnd,menu:*mut c_void,inst:Hinstance,param:*mut c_void)->Hwnd;
  fn GetMessageW(msg:*mut Msg,hwnd:Hwnd,min:u32,max:u32)->i32; fn TranslateMessage(msg:*const Msg)->i32; fn DispatchMessageW(msg:*const Msg)->isize; fn DefWindowProcW(hwnd:Hwnd,msg:u32,w:usize,l:isize)->isize; fn PostQuitMessage(code:i32); fn PostMessageW(hwnd:Hwnd,msg:u32,w:usize,l:isize)->i32; fn DestroyWindow(hwnd:Hwnd)->i32; fn UnregisterClassW(class:*const u16,inst:Hinstance)->i32;
 }
-#[link(name="shell32")] unsafe extern "system" { fn SHChangeNotifyRegister(hwnd:Hwnd,flags:i32,events:i32,msg:u32,count:i32,entries:*const Entry)->u32; fn SHChangeNotifyDeregister(id:u32)->i32; fn SHChangeNotification_Lock(change:*mut c_void,pid:u32,items:*mut *mut *mut c_void,event:*mut i32)->*mut c_void; fn SHChangeNotification_Unlock(lock:*mut c_void)->i32; }
+#[link(name="shell32")] unsafe extern "system" { fn SHGetKnownFolderIDList(id:*const windows::core::GUID,flags:u32,token:*mut c_void,pidl:*mut *mut c_void)->i32; fn SHChangeNotifyRegister(hwnd:Hwnd,flags:i32,events:i32,msg:u32,count:i32,entries:*const Entry)->u32; fn SHChangeNotifyDeregister(id:u32)->i32; fn SHChangeNotification_Lock(change:*mut c_void,pid:u32,items:*mut *mut *mut c_void,event:*mut i32)->*mut c_void; fn SHChangeNotification_Unlock(lock:*mut c_void)->i32; }
 #[link(name="kernel32")] unsafe extern "system" { fn GetModuleHandleW(name:*const u16)->Hinstance; }
 const WM_APP:u32=0x8000; const CHANGE_MSG:u32=WM_APP+41; const WM_DESTROY:u32=2;
 static TARGET:OnceLock<Mutex<Option<(SyncSender<()>,egui::Context)>>>=OnceLock::new();
 unsafe extern "system" fn wndproc(hwnd:Hwnd,msg:u32,w:usize,l:isize)->isize {
- if msg==CHANGE_MSG { let notification=unsafe { SHChangeNotification_Lock(w as *mut c_void,l as u32,std::ptr::null_mut(),std::ptr::null_mut()) }; if notification.is_null(){return 0;} unsafe { SHChangeNotification_Unlock(notification); } if let Some(lock)=TARGET.get() { if let Ok(guard)=lock.lock() { if let Some((tx,ctx))=guard.as_ref() { if tx.try_send(()).is_ok() { ctx.request_repaint(); } } } } return 0; }
+ if msg==CHANGE_MSG { let mut items = std::ptr::null_mut(); let mut event = 0; let notification=unsafe { SHChangeNotification_Lock(w as *mut c_void,l as u32,&mut items,&mut event) }; if notification.is_null(){return 0;} unsafe { SHChangeNotification_Unlock(notification); } if let Some(lock)=TARGET.get() { if let Ok(guard)=lock.lock() { if let Some((tx,ctx))=guard.as_ref() { if tx.try_send(()).is_ok() { ctx.request_repaint(); } } } } return 0; }
  if msg==WM_DESTROY { unsafe { PostQuitMessage(0); } return 0; }
  unsafe { DefWindowProcW(hwnd,msg,w,l) }
 }
@@ -35,10 +35,14 @@ pub fn start(ctx:egui::Context)->Listener {
   if RegisterClassW(&wc)==0 { let _=ready_tx.send(0); wake.request_repaint(); return; }
   let hwnd=CreateWindowExW(0,class.as_ptr(),class.as_ptr(),0,0,0,0,0,(-3isize) as Hwnd,std::ptr::null_mut(),inst,std::ptr::null_mut());
   if hwnd.is_null(){UnregisterClassW(class.as_ptr(),inst); let _=ready_tx.send(0); wake.request_repaint(); return;}
-  let entry=Entry{pidl:std::ptr::null_mut(),recursive:1};
+  let mut pidl = std::ptr::null_mut();
+  let hr = SHGetKnownFolderIDList(&windows::Win32::UI::Shell::FOLDERID_RecycleBinFolder,0,std::ptr::null_mut(),&mut pidl);
+  if hr < 0 || pidl.is_null() { DestroyWindow(hwnd); UnregisterClassW(class.as_ptr(),inst); let _=ready_tx.send(0); wake.request_repaint(); return; }
+  let entry=Entry{pidl,recursive:1};
   let registration=SHChangeNotifyRegister(hwnd,0x8003,0x7fffffff,CHANGE_MSG,1,&entry);
+  windows::Win32::System::Com::CoTaskMemFree(Some(pidl.cast()));
   if registration==0{DestroyWindow(hwnd); UnregisterClassW(class.as_ptr(),inst); let _=ready_tx.send(0); wake.request_repaint(); return;}
-  let _=ready_tx.send(hwnd as usize); wake.request_repaint();
+  if ready_tx.send(hwnd as usize).is_err() { SHChangeNotifyDeregister(registration); DestroyWindow(hwnd); UnregisterClassW(class.as_ptr(),inst); return; } wake.request_repaint();
   let mut msg=Msg{hwnd:std::ptr::null_mut(),message:0,wparam:0,lparam:0,time:0,pt_x:0,pt_y:0,private:0};
   while GetMessageW(&mut msg,std::ptr::null_mut(),0,0)>0 { TranslateMessage(&msg); DispatchMessageW(&msg); }
   let _=SHChangeNotifyDeregister(registration); UnregisterClassW(class.as_ptr(),inst); wake.request_repaint();

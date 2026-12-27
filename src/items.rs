@@ -48,6 +48,9 @@ fn property(item: &IShellItem2, name: &str) -> Option<String> {
     }
 }
 pub(crate) fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) -> windows::core::Result<()> {
+    visit_until(|item| { f(item)?; Ok(false) })
+}
+pub(crate) fn visit_until(mut f: impl FnMut(IShellItem) -> windows::core::Result<bool>) -> windows::core::Result<()> {
     unsafe {
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
         let iter: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
@@ -56,7 +59,7 @@ pub(crate) fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) 
             let mut count = 0;
             iter.Next(&mut slot, Some(&mut count))?;
             if count == 0 { break; }
-            for item in slot.into_iter().flatten() { f(item)?; }
+            for item in slot.into_iter().take(count as usize).flatten() { if f(item)? { return Ok(()); } }
         }
     }
     Ok(())
@@ -127,6 +130,14 @@ pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
             }
         }
         for item in found {
+            if restore {
+                let item2: IShellItem2 = item.cast()?;
+                let parent = property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default();
+                let name = file_name(display(&item, SIGDN_NORMALDISPLAY)?);
+                if parent.is_empty() || name.is_empty() || std::path::Path::new(&parent).join(name).try_exists().unwrap_or(true) {
+                    return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070050u32 as i32)));
+                }
+            }
             unsafe {
                 let menu: IContextMenu = item.BindToHandler(None, &BHID_SFUIObject)?;
                 let verb = if restore { b"undelete\0".as_ptr() } else { b"delete\0".as_ptr() };
