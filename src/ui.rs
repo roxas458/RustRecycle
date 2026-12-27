@@ -6,6 +6,8 @@ use std::{collections::{HashSet, HashMap, VecDeque}, sync::mpsc::{self, Receiver
 
 #[derive(Clone, Copy)]
 enum Action { Refresh, Restore, Delete, Empty }
+struct WakeOnDrop(egui::Context);
+impl Drop for WakeOnDrop { fn drop(&mut self) { self.0.request_repaint(); } }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Settings { dark: bool, russian: bool, auto_refresh: bool, refresh_seconds: u64, show_details: bool, show_icons: bool }
@@ -35,11 +37,12 @@ impl RecycleApp {
     }
     fn run(&mut self, action: Action) {
         if self.pending.is_some() { return; }
-        let ids = self.selected.clone();
+        let ids = if matches!(action, Action::Restore | Action::Delete) { self.selected.clone() } else { HashSet::new() };
         let ctx = self.ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx); self.error = None; self.last_refresh = Instant::now();
         std::thread::spawn(move || {
+            let _wake = WakeOnDrop(ctx.clone());
             let result = match action {
                 Action::Refresh => Ok(()), Action::Restore => items::operate(ids, true),
                 Action::Delete => items::operate(ids, false), Action::Empty => shell::empty(),
@@ -86,7 +89,7 @@ impl eframe::App for RecycleApp {
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.error = Some(if self.settings.russian { "Фоновый поток остановлен".into() } else { "Worker stopped".into() }); }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_secs(2)),
+                Err(mpsc::TryRecvError::Empty) => {},
             }
         }
         if let Some(rx) = &self.preview_rx {
@@ -100,7 +103,7 @@ impl eframe::App for RecycleApp {
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => { self.preview_rx = None; }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_secs(2)),
+                Err(mpsc::TryRecvError::Empty) => {},
             }
         }
         if !self.settings.show_details { self.preview_texture = None; self.preview_id = None; if !self.thumbnails.is_empty() { self.thumbnails = HashMap::new(); self.thumbnail_order = VecDeque::new(); } }
@@ -112,6 +115,7 @@ impl eframe::App for RecycleApp {
                 let (tx, rx) = mpsc::channel(); self.preview_rx = Some(rx);
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
+                    let _wake = WakeOnDrop(ctx.clone());
                     let image = crate::preview::load(&id, true).or_else(|_| crate::preview::load(&id, false)).ok();
                     let _ = tx.send((id, image)); ctx.request_repaint();
                 });
@@ -131,7 +135,7 @@ impl eframe::App for RecycleApp {
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => { self.icon_rx = None; }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_secs(2)),
+                Err(mpsc::TryRecvError::Empty) => {},
             }
         }
         let ru = self.settings.russian;
@@ -306,7 +310,7 @@ impl eframe::App for RecycleApp {
                                     if self.icon_rx.is_none() && !self.icons.contains_key(&row.id) {
                                         let id = row.id.clone(); let (tx, rx) = mpsc::channel(); self.icon_rx = Some(rx);
                                         let ctx = ctx.clone();
-                                        std::thread::spawn(move || { let image = crate::preview::load(&id, false).ok(); let _ = tx.send((id,image)); ctx.request_repaint(); });
+                                        std::thread::spawn(move || { let _wake = WakeOnDrop(ctx.clone()); let image = crate::preview::load(&id, false).ok(); let _ = tx.send((id,image)); ctx.request_repaint(); });
                                     }
                                 }
                                 }

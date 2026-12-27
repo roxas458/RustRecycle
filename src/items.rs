@@ -47,25 +47,6 @@ fn property(item: &IShellItem2, name: &str) -> Option<String> {
         Some(take_string(p))
     }
 }
-fn deleted_ticks(item: &IShellItem2) -> Option<u64> {
-    use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
-    use windows::core::w;
-    unsafe {
-        let mut key = Default::default();
-        PSGetPropertyKeyFromName(w!("System.Recycle.DateDeleted"), &mut key).ok()?;
-        let ft = item.GetFileTime(&key).ok()?;
-        Some((u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime))
-    }
-}
-fn bytes(item: &IShellItem2) -> Option<u64> {
-    use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
-    use windows::core::w;
-    unsafe {
-        let mut key = Default::default();
-        PSGetPropertyKeyFromName(w!("System.Size"), &mut key).ok()?;
-        item.GetUInt64(&key).ok()
-    }
-}
 pub(crate) fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) -> windows::core::Result<()> {
     unsafe {
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
@@ -88,15 +69,33 @@ pub fn list() -> Result<Vec<Item>, String> {
     let result = (|| -> windows::core::Result<Vec<Item>> {
         let _apartment = Apartment::new()?;
         let mut items = Vec::new();
+        use windows::Win32::UI::Shell::PropertiesSystem::{PSGetPropertyKeyFromName, PSFormatForDisplayAlloc, PDFF_DEFAULT};
+        let key = |name: &str| {
+            let mut k = Default::default();
+            unsafe { PSGetPropertyKeyFromName(&windows::core::HSTRING::from(name), &mut k).ok()?; }
+            Some(k)
+        };
+        let original_key = key("System.Recycle.DeletedFrom");
+        let kind_key = key("System.ItemTypeText");
+        let date_key = key("System.Recycle.DateDeleted");
+        let size_key = key("System.Size");
         visit(|item| {
             let id = display(&item, SIGDN_DESKTOPABSOLUTEPARSING)?;
             let name = file_name(display(&item, SIGDN_NORMALDISPLAY)?);
             let item2: IShellItem2 = item.cast()?;
-            let n = bytes(&item2);
-            items.push(Item { id, name, original: property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default(),
-                kind: property(&item2, "System.ItemTypeText").unwrap_or_default(),
-                deleted: property(&item2, "System.Recycle.DateDeleted").unwrap_or_default(),
-                deleted_ticks: deleted_ticks(&item2),
+            let n = size_key.as_ref().and_then(|k| unsafe { item2.GetUInt64(k).ok() });
+            let formatted = |key: &Option<_>| -> Option<String> {
+                let k = key.as_ref()?;
+                unsafe {
+                    let value = item2.GetProperty(k).ok()?;
+                    Some(take_string(PSFormatForDisplayAlloc(k, &value, PDFF_DEFAULT).ok()?))
+                }
+            };
+            let ticks = date_key.as_ref().and_then(|k| unsafe { item2.GetFileTime(k).ok() }).map(|ft| (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime));
+            items.push(Item { id, name, original: formatted(&original_key).unwrap_or_default(),
+                kind: formatted(&kind_key).unwrap_or_default(),
+                deleted: formatted(&date_key).unwrap_or_default(),
+                deleted_ticks: ticks,
                 size: n.map(crate::model::format_size).unwrap_or_default(), bytes: n });
             Ok(())
         })?;
