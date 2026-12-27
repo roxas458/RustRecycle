@@ -15,6 +15,7 @@ pub struct Item {
     pub original: String,
     pub kind: String,
     pub deleted: String,
+    pub deleted_ticks: Option<u64>,
     pub size: String,
     pub bytes: Option<u64>,
 }
@@ -44,6 +45,16 @@ fn property(item: &IShellItem2, name: &str) -> Option<String> {
         let value = item.GetProperty(&key).ok()?;
         let p = PSFormatForDisplayAlloc(&key, &value, PDFF_DEFAULT).ok()?;
         Some(take_string(p))
+    }
+}
+fn deleted_ticks(item: &IShellItem2) -> Option<u64> {
+    use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
+    use windows::core::w;
+    unsafe {
+        let mut key = Default::default();
+        PSGetPropertyKeyFromName(w!("System.Recycle.DateDeleted"), &mut key).ok()?;
+        let ft = item.GetFileTime(&key).ok()?;
+        Some((u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime))
     }
 }
 fn bytes(item: &IShellItem2) -> Option<u64> {
@@ -81,6 +92,7 @@ pub fn list() -> Result<Vec<Item>, String> {
             items.push(Item { id, name, original: property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default(),
                 kind: property(&item2, "System.ItemTypeText").unwrap_or_default(),
                 deleted: property(&item2, "System.Recycle.DateDeleted").unwrap_or_default(),
+                deleted_ticks: deleted_ticks(&item2),
                 size: n.map(crate::model::format_size).unwrap_or_default(), bytes: n });
             Ok(())
         })?;

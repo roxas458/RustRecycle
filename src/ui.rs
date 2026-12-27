@@ -17,6 +17,7 @@ pub struct RecycleApp {
     error: Option<String>, confirm: Option<Action>, settings: Settings,
     sort: usize, reverse: bool, last_refresh: Instant, selected_item: Option<String>,
     settings_open: bool, preview_id: Option<String>, preview_rx: Option<Receiver<(String, Option<crate::preview::Pixels>)>>, preview_texture: Option<egui::TextureHandle>,
+    thumbnails: HashMap<String, Option<egui::TextureHandle>>, thumbnail_order: VecDeque<String>,
     icons: HashMap<String, Option<egui::TextureHandle>>, icon_order: VecDeque<String>, icon_rx: Option<Receiver<(String, Option<crate::preview::Pixels>)>>,
 }
 impl RecycleApp {
@@ -24,7 +25,7 @@ impl RecycleApp {
         let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let mut app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
             pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
-            last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None, icons: HashMap::new(), icon_order: VecDeque::new(), icon_rx: None };
+            last_refresh: Instant::now(), selected_item: None, settings_open: false, preview_id: None, preview_rx: None, preview_texture: None, thumbnails: HashMap::new(), thumbnail_order: VecDeque::new(), icons: HashMap::new(), icon_order: VecDeque::new(), icon_rx: None };
         app.run(Action::Refresh); app
     }
     fn run(&mut self, action: Action) {
@@ -60,6 +61,8 @@ impl eframe::App for RecycleApp {
                             self.selected.retain(|id| ids.contains(id.as_str()));
                             self.icons.retain(|id,_| ids.contains(id.as_str()));
                             self.icon_order.retain(|id| ids.contains(id.as_str()));
+                            self.thumbnails.retain(|id,_| ids.contains(id.as_str()));
+                            self.thumbnail_order.retain(|id| ids.contains(id.as_str()));
                             if self.selected_item.as_ref().is_some_and(|id| !ids.contains(id.as_str())) { self.selected_item = None; }
                         }
                         Err(e) => { self.rows.clear(); self.selected.clear(); self.error = Some(format!("{} {}", self.error.take().unwrap_or_default(), e)); }
@@ -75,6 +78,8 @@ impl eframe::App for RecycleApp {
                     self.preview_rx = None;
                     if self.selected_item.as_ref() == Some(&id) {
                         self.preview_texture = pixels.map(|p| ctx.load_texture("shell-preview", egui::ColorImage::from_rgba_unmultiplied([p.width,p.height], &p.rgba), egui::TextureOptions::LINEAR));
+                        if self.thumbnails.len() >= 32 { if let Some(old) = self.thumbnail_order.pop_front() { self.thumbnails.remove(&old); } }
+                        self.thumbnail_order.push_back(id.clone()); self.thumbnails.insert(id, self.preview_texture.clone());
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => { self.preview_rx = None; }
@@ -84,11 +89,13 @@ impl eframe::App for RecycleApp {
         if self.preview_id != self.selected_item && self.preview_rx.is_none() {
             self.preview_id = self.selected_item.clone(); self.preview_texture = None;
             if let Some(id) = self.selected_item.clone() {
+                if let Some(cached) = self.thumbnails.get(&id) { self.preview_texture = cached.clone(); } else {
                 let (tx, rx) = mpsc::channel(); self.preview_rx = Some(rx);
                 std::thread::spawn(move || {
                     let image = crate::preview::load(&id, true).or_else(|_| crate::preview::load(&id, false)).ok();
                     let _ = tx.send((id, image));
                 });
+                }
             }
         }
         if let Some(rx) = &self.icon_rx {
@@ -132,15 +139,15 @@ impl eframe::App for RecycleApp {
                 ui.separator();
                 if ui.add_enabled(idle, egui::Button::new(t("Refresh", "Обновить"))).clicked() { self.run(Action::Refresh); }
                 if ui.add_enabled(idle && !self.selected.is_empty(), egui::Button::new(t("Restore", "Восстановить"))).clicked() { self.confirm = Some(Action::Restore); }
-                if ui.add_enabled(!self.selected.is_empty(), egui::Button::new(t("Delete permanently", "Удалить навсегда"))).clicked() { self.confirm = Some(Action::Delete); }
+                if ui.add_enabled(idle && !self.selected.is_empty(), egui::Button::new(t("Delete permanently", "Удалить навсегда"))).clicked() { self.confirm = Some(Action::Delete); }
                 if ui.add_enabled(idle && !self.rows.is_empty(), egui::Button::new(t("Empty bin", "Очистить корзину"))).clicked() { self.confirm = Some(Action::Empty); }
                 if self.pending.is_some() { ui.spinner(); }
             });
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.search).desired_width(220.0).hint_text(t("Search name or path", "Поиск имени или пути")));
                 ui.add(egui::TextEdit::singleline(&mut self.kind).desired_width(120.0).hint_text(t("Type filter", "Фильтр типа")));
-                egui::ComboBox::from_id_salt("sort").selected_text([t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Location","Расположение")][self.sort]).show_ui(ui, |ui| {
-                    for (i,label) in [t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Location","Расположение")].iter().enumerate() { ui.selectable_value(&mut self.sort,i,*label); }
+                egui::ComboBox::from_id_salt("sort").selected_text([t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Location","Расположение"),t("Date deleted","Дата удаления")][self.sort]).show_ui(ui, |ui| {
+                    for (i,label) in [t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Location","Расположение"),t("Date deleted","Дата удаления")].iter().enumerate() { ui.selectable_value(&mut self.sort,i,*label); }
                 });
                 ui.checkbox(&mut self.reverse, t("Descending","По убыванию"));
             });
@@ -149,7 +156,7 @@ impl eframe::App for RecycleApp {
         let q = self.search.to_lowercase(); let k = self.kind.to_lowercase();
         let mut visible: Vec<&Item> = self.rows.iter().filter(|r| (r.name.to_lowercase().contains(&q) || r.original.to_lowercase().contains(&q)) && r.kind.to_lowercase().contains(&k)).collect();
         visible.sort_by(|a,b| {
-            let order = match self.sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) };
+            let order = match self.sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), 4 => a.deleted_ticks.cmp(&b.deleted_ticks), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) };
             if self.reverse { order.reverse() } else { order }
         });
         if select_all && !ctx.wants_keyboard_input() && idle { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
@@ -232,6 +239,7 @@ impl eframe::App for RecycleApp {
                     Action::Delete => t("Permanently delete selected items?","Удалить выбранные файлы навсегда?"),
                     _ => t("Permanently empty the entire system bin?","Очистить всю системную корзину навсегда?"),
                 });
+                if matches!(action, Action::Restore) { ui.small(t("Existing destinations are not overwritten. Resolve conflicts in Windows Explorer and retry.", "Существующие файлы не перезаписываются. Разрешите конфликт в Проводнике и повторите попытку.")); }
                 ui.horizontal(|ui| {
                     if ui.button(t("Cancel","Отмена")).clicked() { self.confirm = None; }
                     if ui.add_enabled(self.pending.is_none(), egui::Button::new(t("Continue","Продолжить"))).clicked() { self.confirm = None; self.run(action); }
