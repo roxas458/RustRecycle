@@ -38,6 +38,11 @@ jobs:
         with:
           key: windows-x64
 
+      - name: Generate lockfile if missing
+        shell: pwsh
+        run: |
+          if (!(Test-Path Cargo.lock)) { cargo generate-lockfile; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+
       - name: Run tests
         run: cargo test --locked --target x86_64-pc-windows-msvc
 
