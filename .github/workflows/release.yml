@@ -1,0 +1,33 @@
+name: Publish RustRecycle 0.1.0
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: rustrecycle-release-0.1.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: RustRecycle-0.1.0-Windows-x64
+          run-id: 52100361744
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -s dist/RustRecycle-0.1.0-Portable-x64.zip
+          test -s dist/RustRecycle-0.1.0-Setup-x64.exe
+          gh release create v0.1.0 dist/RustRecycle-0.1.0-Portable-x64.zip dist/RustRecycle-0.1.0-Setup-x64.exe --target c5ed4f7e0d747cf0f9ffbd3bd98fa0b27ca76a24 --title "RustRecycle 0.1.0 — Initial Release" --latest --notes "First public release of RustRecycle, a lightweight open-source Windows Recycle Bin interface written in Rust.
+
+          Features: native Shell integration, restore and permanent deletion, search and sorting, previews, Shell notifications, light and dark themes, English and Russian localization.
+
+          Windows 10/11 x64. MIT license. Installer and portable editions."
