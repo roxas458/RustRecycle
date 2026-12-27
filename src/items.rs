@@ -80,13 +80,17 @@ pub(crate) fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) 
     }
     Ok(())
 }
+fn file_name(display_name: String) -> String {
+    std::path::Path::new(&display_name).file_name()
+        .map(|name| name.to_string_lossy().into_owned()).unwrap_or(display_name)
+}
 pub fn list() -> Result<Vec<Item>, String> {
     let result = (|| -> windows::core::Result<Vec<Item>> {
         let _apartment = Apartment::new()?;
         let mut items = Vec::new();
         visit(|item| {
             let id = display(&item, SIGDN_DESKTOPABSOLUTEPARSING)?;
-            let name = display(&item, SIGDN_NORMALDISPLAY)?;
+            let name = file_name(display(&item, SIGDN_NORMALDISPLAY)?);
             let item2: IShellItem2 = item.cast()?;
             let n = bytes(&item2);
             items.push(Item { id, name, original: property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default(),
@@ -116,7 +120,7 @@ pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
             for item in &found {
                 let item2: IShellItem2 = item.cast()?;
                 let parent = property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default();
-                let name = display(item, SIGDN_NORMALDISPLAY)?;
+                let name = file_name(display(item, SIGDN_NORMALDISPLAY)?);
                 let destination = std::path::Path::new(&parent).join(name);
                 if parent.is_empty() || !destinations.insert(destination.to_string_lossy().to_lowercase()) || destination.try_exists().unwrap_or(true) {
                     return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070050u32 as i32)));
