@@ -7,7 +7,7 @@ pub struct BinStats {
 pub fn format_size(bytes: u64) -> String {
     let mut value = bytes as f64;
     let mut unit = "B";
-    for next in ["KiB", "MiB", "GiB", "TiB", "PiB"] {
+    for next in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
         if value < 1024.0 { break; }
         value /= 1024.0;
         unit = next;
@@ -22,7 +22,8 @@ mod tests {
     fn large_sizes() {
         assert_eq!(format_size(1 << 40), "1.0 TiB");
         assert_eq!(format_size(1 << 50), "1.0 PiB");
-        assert_eq!(format_size(u64::MAX), "16384.0 PiB");
+        assert_eq!(format_size(1 << 60), "1.0 EiB");
+        assert_eq!(format_size(u64::MAX), "16.0 EiB");
     }
     #[test]
     fn sizes() {
