@@ -8,7 +8,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native("RustRecycle", eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1000.0, 650.0]).with_min_inner_size([500.0, 350.0]),
         ..Default::default()
-    }, Box::new(|_| Ok(Box::new(ui::RecycleApp::new()))))
+    }, Box::new(|cc| Ok(Box::new(ui::RecycleApp::new(cc)))))
 }
 #[cfg(not(windows))]
 fn main() { eprintln!("RustRecycle requires Windows 10 or 11."); }
