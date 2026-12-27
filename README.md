@@ -30,7 +30,7 @@ RustRecycle provides a clean, modern interface for the actual Windows Recycle Bi
 
 ## Latest release — 0.1.1
 
-Released December 27, 2026. This stability update improves Shell notifications, restore conflict checks, native resource cleanup, sorting and preview handling. The Windows build and automated tests passed; the application was also manually tested by the project owner. See the [release notes](https://github.com/roxas458/RustRecycle/releases/tag/v0.1.1) and [changelog](CHANGELOG.md).
+Released December 27, 2026. The refreshed Windows x64 packages were built in [build #7](https://github.com/roxas458/RustRecycle/actions/runs/52127483348). This update improves Shell notifications, restore conflict checks, native resource cleanup, sorting, preview handling and refresh after restore conflicts. The build and automated tests passed, and the project owner reported successful manual testing. A subsequent source audit identified a Recycle Bin statistics ABI regression; the correction in main requires a new build before distribution. See the [release notes](https://github.com/roxas458/RustRecycle/releases/tag/v0.1.1) and [changelog](CHANGELOG.md).
 
 ## Download and installation
 

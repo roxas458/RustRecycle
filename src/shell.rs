@@ -7,8 +7,8 @@ use std::ptr::null;
 #[cfg_attr(not(target_arch = "x86"), repr(C))]
 struct QueryInfo {
     size: u32,
-    items: i64,
     bytes: i64,
+    items: i64,
 }
 
 #[cfg(test)]
@@ -18,8 +18,8 @@ mod tests {
     #[test]
     fn query_info_matches_shell_abi_layout() {
         assert_eq!(std::mem::offset_of!(QueryInfo, size), 0);
-        assert_eq!(std::mem::offset_of!(QueryInfo, items), 8);
-        assert_eq!(std::mem::offset_of!(QueryInfo, bytes), 16);
+        assert_eq!(std::mem::offset_of!(QueryInfo, bytes), 8);
+        assert_eq!(std::mem::offset_of!(QueryInfo, items), 16);
         assert_eq!(std::mem::size_of::<QueryInfo>(), 24);
     }
 }
