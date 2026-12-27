@@ -1,5 +1,5 @@
 use windows::{
-    core::{Interface, PCWSTR, PWSTR},
+    core::{Interface, PWSTR},
     Win32::{System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
     UI::Shell::{SHGetKnownFolderItem, FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT,
         IShellItem, IShellItem2, IEnumShellItems, BHID_EnumItems, SIGDN_NORMALDISPLAY,
@@ -73,7 +73,7 @@ pub(crate) fn visit(mut f: impl FnMut(IShellItem) -> windows::core::Result<()>) 
         loop {
             let mut slot = [None];
             let mut count = 0;
-            iter.Next(&mut slot, Some(&mut count)).ok()?;
+            iter.Next(&mut slot, Some(&mut count))?;
             if count == 0 { break; }
             if let Some(item) = slot[0].take() { f(item)?; }
         }
