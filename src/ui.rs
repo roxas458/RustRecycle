@@ -1,25 +1,35 @@
 use crate::{items::{self, Item}, shell};
 use eframe::egui;
-use std::{collections::HashSet, sync::mpsc::{self, Receiver}, time::Duration};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, sync::mpsc::{self, Receiver}, time::{Duration, Instant}};
 
 #[derive(Clone, Copy)]
 enum Action { Refresh, Restore, Delete, Empty }
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct Settings { dark: bool, russian: bool, auto_refresh: bool, refresh_seconds: u64, show_details: bool }
+impl Default for Settings {
+    fn default() -> Self { Self { dark: true, russian: false, auto_refresh: true, refresh_seconds: 10, show_details: true } }
+}
 pub struct RecycleApp {
     rows: Vec<Item>, selected: HashSet<String>, search: String, kind: String,
     pending: Option<Receiver<(Result<Vec<Item>, String>, Option<String>)>>,
-    error: Option<String>, confirm: Option<Action>, dark: bool, ru: bool, sort: usize, reverse: bool,
+    error: Option<String>, confirm: Option<Action>, settings: Settings,
+    sort: usize, reverse: bool, last_refresh: Instant, selected_item: Option<String>,
 }
 impl RecycleApp {
-    pub fn new() -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let settings = cc.storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
         let mut app = Self { rows: vec![], selected: HashSet::new(), search: String::new(), kind: String::new(),
-            pending: None, error: None, confirm: None, dark: true, ru: false, sort: 0, reverse: false };
+            pending: None, error: None, confirm: None, settings, sort: 0, reverse: false,
+            last_refresh: Instant::now(), selected_item: None };
         app.run(Action::Refresh); app
     }
     fn run(&mut self, action: Action) {
         if self.pending.is_some() { return; }
         let ids = self.selected.clone();
         let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx); self.error = None;
+        self.pending = Some(rx); self.error = None; self.last_refresh = Instant::now();
         std::thread::spawn(move || {
             let result = match action {
                 Action::Refresh => Ok(()), Action::Restore => items::operate(ids, true),
@@ -30,83 +40,131 @@ impl RecycleApp {
     }
 }
 impl eframe::App for RecycleApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, "settings", &self.settings);
+    }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.settings.auto_refresh && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds) && self.pending.is_none() && self.confirm.is_none() {
+            self.run(Action::Refresh);
+        }
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok((result, operation_error)) => {
-                    self.pending = None;
-                    self.error = operation_error;
+                    self.pending = None; self.error = operation_error;
                     match result {
                         Ok(rows) => { self.rows = rows; self.selected.retain(|id| self.rows.iter().any(|r| &r.id == id)); }
                         Err(e) => { self.rows.clear(); self.selected.clear(); self.error = Some(format!("{} {}", self.error.take().unwrap_or_default(), e)); }
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.error = Some("Worker stopped".into()); }
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
             }
         }
-        let ru = self.ru;
+        let ru = self.settings.russian;
         let t = |en: &'static str, r: &'static str| if ru { r } else { en };
-        ctx.set_visuals(if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() });
-        egui::CentralPanel::default().show(ctx, |ui| {
+        ctx.set_visuals(if self.settings.dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+
+        // Keyboard shortcuts: F5 refresh, Ctrl+A select filtered rows, Esc clear selection,
+        // Delete asks for confirmation before permanent deletion.
+        let mut refresh = false; let mut select_all = false; let mut clear = false; let mut delete = false;
+        ctx.input(|i| {
+            refresh = i.key_pressed(egui::Key::F5);
+            select_all = i.modifiers.command && i.key_pressed(egui::Key::A);
+            clear = i.key_pressed(egui::Key::Escape);
+            delete = i.key_pressed(egui::Key::Delete);
+        });
+        if refresh { self.run(Action::Refresh); }
+        if clear { self.selected.clear(); self.selected_item = None; }
+        if delete && !self.selected.is_empty() && self.confirm.is_none() { self.confirm = Some(Action::Delete); }
+
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("RustRecycle");
-                ui.checkbox(&mut self.dark, t("Dark", "Тёмная"));
-                ui.checkbox(&mut self.ru, "Русский");
-            });
-            ui.separator();
-            let idle = self.pending.is_none() && self.confirm.is_none();
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(idle, egui::Button::new(t("Refresh", "Обновить"))).clicked() { self.run(Action::Refresh); }
-                for (action, label, enabled) in [
-                    (Action::Restore, t("Restore", "Восстановить"), !self.selected.is_empty()),
-                    (Action::Delete, t("Delete permanently", "Удалить навсегда"), !self.selected.is_empty()),
-                    (Action::Empty, t("Empty bin", "Очистить корзину"), !self.rows.is_empty()),
-                ] {
-                    if ui.add_enabled(idle && enabled, egui::Button::new(label)).clicked() { self.confirm = Some(action); }
-                }
-                if !idle && self.pending.is_some() { ui.spinner(); }
+                ui.separator();
+                if ui.button(t("Refresh", "Обновить")).clicked() { self.run(Action::Refresh); }
+                if ui.add_enabled(!self.selected.is_empty(), egui::Button::new(t("Restore", "Восстановить"))).clicked() { self.confirm = Some(Action::Restore); }
+                if ui.add_enabled(!self.selected.is_empty(), egui::Button::new(t("Delete permanently", "Удалить навсегда"))).clicked() { self.confirm = Some(Action::Delete); }
+                if ui.add_enabled(!self.rows.is_empty(), egui::Button::new(t("Empty bin", "Очистить корзину"))).clicked() { self.confirm = Some(Action::Empty); }
+                if self.pending.is_some() { ui.spinner(); }
             });
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(t("Search name or path", "Поиск имени или пути")));
-                ui.add(egui::TextEdit::singleline(&mut self.kind).hint_text(t("File type", "Тип файла")));
-                egui::ComboBox::from_id_salt("sort").selected_text([t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Original location","Исходный путь")][self.sort]).show_ui(ui, |ui| {
-                    for (i,label) in [t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Original location","Исходный путь")].iter().enumerate() { ui.selectable_value(&mut self.sort,i,*label); }
+                ui.add(egui::TextEdit::singleline(&mut self.search).desired_width(220.0).hint_text(t("Search name or path", "Поиск имени или пути")));
+                ui.add(egui::TextEdit::singleline(&mut self.kind).desired_width(120.0).hint_text(t("Type filter", "Фильтр типа")));
+                egui::ComboBox::from_id_salt("sort").selected_text([t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Location","Расположение")][self.sort]).show_ui(ui, |ui| {
+                    for (i,label) in [t("Name","Имя"),t("Size","Размер"),t("Type","Тип"),t("Location","Расположение")].iter().enumerate() { ui.selectable_value(&mut self.sort,i,*label); }
                 });
                 ui.checkbox(&mut self.reverse, t("Descending","По убыванию"));
             });
-            let q = self.search.to_lowercase(); let k = self.kind.to_lowercase();
-            let mut visible: Vec<&Item> = self.rows.iter().filter(|r| (r.name.to_lowercase().contains(&q) || r.original.to_lowercase().contains(&q)) && r.kind.to_lowercase().contains(&k)).collect();
-            visible.sort_by(|a,b| {
-                let order = match self.sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) };
-                if self.reverse { order.reverse() } else { order }
-            });
+        });
+
+        let q = self.search.to_lowercase(); let k = self.kind.to_lowercase();
+        let mut visible: Vec<Item> = self.rows.iter().filter(|r| (r.name.to_lowercase().contains(&q) || r.original.to_lowercase().contains(&q)) && r.kind.to_lowercase().contains(&k)).cloned().collect();
+        visible.sort_by(|a,b| {
+            let order = match self.sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) };
+            if self.reverse { order.reverse() } else { order }
+        });
+        if select_all { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
+
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.add_enabled(idle, egui::Button::new(t("Select visible","Выбрать видимые"))).clicked() { self.selected.extend(visible.iter().map(|r| r.id.clone())); }
-                if ui.add_enabled(idle, egui::Button::new(t("Clear selection","Снять выделение"))).clicked() { self.selected.clear(); }
                 ui.label(format!("{}: {} / {}", t("Selected","Выбрано"), self.selected.len(), self.rows.len()));
+                ui.separator();
+                ui.label(format!("{} {}", t("Visible","Показано"), visible.len()));
+                ui.separator();
+                if self.pending.is_some() { ui.label(t("Working…","Выполняется…")); }
+                else { ui.label(t("Ready","Готово")); }
+                if let Some(e) = &self.error { ui.colored_label(egui::Color32::LIGHT_RED, e); }
             });
-            if let Some(e) = &self.error { ui.colored_label(egui::Color32::LIGHT_RED, e); }
-            ui.separator();
-            egui::ScrollArea::vertical().show_rows(ui, 70.0, visible.len(), |ui, range| {
-                for r in &visible[range] {
-                    ui.horizontal(|ui| {
-                        let mut checked = self.selected.contains(&r.id);
-                        if ui.add_enabled(idle, egui::Checkbox::without_text(&mut checked)).changed() {
-                            if checked { self.selected.insert(r.id.clone()); } else { self.selected.remove(&r.id); }
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.columns(if self.settings.show_details { 2 } else { 1 }, |cols| {
+                let table_ui = &mut cols[0];
+                egui::ScrollArea::both().show(table_ui, |ui| {
+                    egui::Grid::new("recycle_table").striped(true).min_col_width(70.0).show(ui, |ui| {
+                        ui.strong(""); ui.strong(t("Name","Имя")); ui.strong(t("Original location","Исходное расположение"));
+                        ui.strong(t("Deleted","Удалён")); ui.strong(t("Type","Тип")); ui.strong(t("Size","Размер")); ui.end_row();
+                        for row in &visible {
+                            let mut checked = self.selected.contains(&row.id);
+                            if ui.checkbox(&mut checked, "").changed() {
+                                if checked { self.selected.insert(row.id.clone()); } else { self.selected.remove(&row.id); }
+                            }
+                            let response = ui.selectable_label(self.selected_item.as_deref() == Some(&row.id), &row.name);
+                            if response.clicked() { self.selected_item = Some(row.id.clone()); }
+                            response.context_menu(|ui| {
+                                if ui.button(t("Restore", "Восстановить")).clicked() { self.selected.clear(); self.selected.insert(row.id.clone()); self.confirm = Some(Action::Restore); ui.close_menu(); }
+                                if ui.button(t("Delete permanently", "Удалить навсегда")).clicked() { self.selected.clear(); self.selected.insert(row.id.clone()); self.confirm = Some(Action::Delete); ui.close_menu(); }
+                            });
+                            ui.label(&row.original); ui.label(&row.deleted); ui.label(&row.kind); ui.label(&row.size); ui.end_row();
                         }
-                        ui.vertical(|ui| {
-                            ui.strong(&r.name);
-                            ui.label(format!("{}  |  {}  |  {}", r.kind, r.size, r.deleted));
-                            ui.label(&r.original);
-                        });
                     });
-                    ui.separator();
+                });
+                if self.settings.show_details {
+                    let panel = &mut cols[1];
+                    panel.heading(t("Details", "Сведения"));
+                    if let Some(item) = self.selected_item.as_ref().and_then(|id| self.rows.iter().find(|r| &r.id == id)) {
+                        panel.label(item.name.as_str());
+                        panel.separator();
+                        panel.label(format!("{}: {}", t("Original path","Исходный путь"), item.original));
+                        panel.label(format!("{}: {}", t("Deleted","Удалён"), item.deleted));
+                        panel.label(format!("{}: {}", t("Type","Тип"), item.kind));
+                        panel.label(format!("{}: {}", t("Size","Размер"), item.size));
+                        panel.small(t("Image preview and native shell icons are planned for a follow-up integration.", "Предпросмотр изображений и системные значки будут добавлены в следующем обновлении."));
+                    } else { panel.label(t("Select an item to see details.", "Выберите файл для просмотра сведений.")); }
                 }
             });
         });
+
+        egui::Window::new(t("Settings", "Настройки")).id(egui::Id::new("settings")).resizable(false).show(ctx, |ui| {
+            ui.checkbox(&mut self.settings.dark, t("Dark theme", "Тёмная тема"));
+            ui.checkbox(&mut self.settings.russian, t("Russian language", "Русский язык"));
+            ui.checkbox(&mut self.settings.auto_refresh, t("Auto-refresh", "Автообновление"));
+            ui.add_enabled(self.settings.auto_refresh, egui::Slider::new(&mut self.settings.refresh_seconds, 5..=60).text(t("Refresh interval (seconds)", "Интервал (секунды)")));
+            ui.checkbox(&mut self.settings.show_details, t("Show details panel", "Показывать панель сведений"));
+        });
+
         if let Some(action) = self.confirm {
-            egui::Window::new(t("Confirm","Подтверждение")).collapsible(false).resizable(false).show(ctx, |ui| {
+            egui::Window::new(t("Confirm action","Подтверждение")).collapsible(false).resizable(false).show(ctx, |ui| {
                 ui.label(match action {
                     Action::Restore => t("Restore selected items?","Восстановить выбранные файлы?"),
                     Action::Delete => t("Permanently delete selected items?","Удалить выбранные файлы навсегда?"),
@@ -118,5 +176,6 @@ impl eframe::App for RecycleApp {
                 });
             });
         }
+        ctx.request_repaint_after(Duration::from_secs(1));
     }
 }

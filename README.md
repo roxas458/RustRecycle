@@ -2,11 +2,11 @@
 
 A lightweight, open-source Windows Recycle Bin alternative written in Rust.
 
-## 0.1.0 — Native File Enumeration & Restoration Integration
+## 0.1.0 — Native Shell Integration & UI Overhaul
 
-Development snapshot. Uses Windows Shell COM to enumerate the actual Recycle Bin, read item properties and request restore/delete through Shell context verbs. Includes selection, search, type filtering, sorting, confirmation, virtualized rows and Russian/English interface labels. Operations run on a background thread. No direct writes to the internal recycle storage.
+Development snapshot. The application currently contains a native Shell COM enumeration prototype, item selection, filtering, sorting, a details panel, context actions, keyboard shortcuts, configurable periodic refresh, theme/language preferences and persisted UI settings.
 
-Windows compilation and runtime are **not verified**. Shell verbs, property APIs, identity stability, cancellation and partial failures need validation on Windows. Date display is localized by Windows; date sorting and complete error localization are pending. Test destructive operations only in a disposable VM with test files.
+Important limitations: native item restore/delete verbs, shell icon extraction, image previews, collision handling and all Windows COM bindings remain unverified on a Windows machine. The details panel is metadata-only; it does not yet render image previews. UI preferences are persisted through eframe storage when the host provides persistence storage.
 
 ## Manual build
 
@@ -15,6 +15,15 @@ Windows 10/11 x64, stable Rust, MSVC build tools.
     cargo build --release
     cargo test
 
-No automatic build workflow is configured.
+No automatic build workflow is configured. No automated builds were run for this change.
+
+Use a disposable Windows VM and test files before trying permanent deletion or restore operations.
+
+## Architecture
+
+- model: formatting and shared data types
+- shell: Windows Shell operations
+- items: Recycle Bin enumeration and item actions
+- ui: egui desktop interface
 
 MIT license.
