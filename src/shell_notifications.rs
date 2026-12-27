@@ -23,7 +23,7 @@ unsafe extern "system" fn wndproc(hwnd:Hwnd,msg:u32,w:usize,l:isize)->isize {
 }
 pub struct Listener { pub events:Receiver<()>, ready:Receiver<usize>, hwnd:usize, pub active:bool, pub failed:bool, worker:Option<thread::JoinHandle<()>>, stop:std::sync::Arc<std::sync::atomic::AtomicBool> }
 impl Listener { pub fn poll(&mut self) { match self.ready.try_recv() { Ok(h)=>{self.hwnd=h; self.active=h!=0; self.failed=h==0;}, Err(mpsc::TryRecvError::Disconnected) if !self.active=>self.failed=true, _=>{} } if self.worker.as_ref().is_some_and(|w|w.is_finished()) { self.active=false; self.failed=true; self.hwnd=0; } } }
-impl Drop for Listener { fn drop(&mut self) { self.stop.store(true,std::sync::atomic::Ordering::Release); if self.hwnd==0 && !self.failed { self.hwnd=self.ready.recv_timeout(std::time::Duration::from_millis(250)).unwrap_or(0); } if self.hwnd!=0 { unsafe { PostMessageW(self.hwnd as Hwnd,0x10,0,0); } } if let Some(w)=self.worker.take(){let _=w.join();} if let Some(t)=TARGET.get(){if let Ok(mut g)=t.lock(){*g=None;}} } }
+impl Drop for Listener { fn drop(&mut self) { self.stop.store(true,std::sync::atomic::Ordering::Release); if self.hwnd==0 && !self.failed { self.hwnd=self.ready.recv().unwrap_or(0); } if self.hwnd!=0 { unsafe { PostMessageW(self.hwnd as Hwnd,0x10,0,0); } } if let Some(w)=self.worker.take(){let _=w.join();} if let Some(t)=TARGET.get(){if let Ok(mut g)=t.lock(){*g=None;}} } }
 pub fn start(ctx:egui::Context)->Listener {
  let (tx,rx)=mpsc::sync_channel(1); let (ready_tx,ready)=mpsc::channel();
  let wake=ctx.clone(); let target=TARGET.get_or_init(||Mutex::new(None)); if let Ok(mut g)=target.lock(){*g=Some((tx,ctx));}
