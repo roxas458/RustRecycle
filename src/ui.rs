@@ -68,7 +68,7 @@ impl eframe::App for RecycleApp {
                         Err(e) => { self.rows.clear(); self.selected.clear(); self.error = Some(format!("{} {}", self.error.take().unwrap_or_default(), e)); }
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.error = Some("Worker stopped".into()); }
+                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.error = Some(if self.settings.russian { "Фоновый поток остановлен".into() } else { "Worker stopped".into() }); }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
             }
         }
@@ -232,8 +232,16 @@ impl eframe::App for RecycleApp {
             ui.checkbox(&mut self.settings.show_details, t("Show details panel", "Показывать панель сведений"));
         });
 
+        if self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
+            egui::Window::new(t("Restore conflict","Конфликт восстановления")).collapsible(false).show(ctx, |ui| {
+                ui.label(t("A destination exists or cannot be checked. Nothing was restored during preflight.", "Исходный путь занят или недоступен для проверки. Предварительная проверка остановила восстановление."));
+                if ui.button(t("Open Windows Recycle Bin","Открыть корзину Windows")).clicked() { let _ = shell::open_system_bin(); }
+                if ui.button(t("Close","Закрыть")).clicked() { self.error = None; }
+            });
+        }
         if let Some(action) = self.confirm {
             egui::Window::new(t("Confirm action","Подтверждение")).collapsible(false).resizable(false).show(ctx, |ui| {
+                ui.label(format!("{}: {}", t("Selected items","Выбрано объектов"), self.selected.len()));
                 ui.label(match action {
                     Action::Restore => t("Restore selected items?","Восстановить выбранные файлы?"),
                     Action::Delete => t("Permanently delete selected items?","Удалить выбранные файлы навсегда?"),
