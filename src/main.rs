@@ -7,7 +7,7 @@ mod model;
 #[cfg(windows)]
 fn main() -> eframe::Result<()> {
     eframe::run_native("RustRecycle", eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_icon(app_icon()).with_inner_size([1000.0, 650.0]).with_min_inner_size([500.0, 350.0]),
+        viewport: eframe::egui::ViewportBuilder::default().with_icon(app_icon()).with_inner_size([1180.0, 720.0]).with_min_inner_size([720.0, 440.0]),
         ..Default::default()
     }, Box::new(|cc| Ok(Box::new(ui::RecycleApp::new(cc)))))
 }

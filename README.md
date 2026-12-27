@@ -2,17 +2,13 @@
 
 Native Windows Recycle Bin interface in Rust. MIT license.
 
-## 0.1.0 — Final Core Integration & Pre-Release Stabilization
+## 0.1.0 — Final UI & UX Overhaul
 
-Development snapshot. Adds optional per-user desktop background context menu registration with removal, duplicate destination preflight, HRESULT reporting, x64 query structure alignment and refresh/keyboard refinements. Standard Recycle Bin remains unchanged. Conflict resolution delegates to Windows; native rename/replace and full localization remain pending.
+Development snapshot: revised toolbar, light/dark palette, resizable virtualized table, adjustable preview panel, empty states, known-size summary, file icon preference and settings reset. Native Shell integration and reversible desktop menu scripts are included. Conflict handling still blocks detected conflicts rather than offering native rename/replace. System Recycle Bin replacement is not implemented. OS-generated metadata and error strings follow Windows localization.
 
 ## Manual Windows x64 build
-
-Install stable Rust, MSVC tools and Windows SDK.
 
     cargo build --release --target x86_64-pc-windows-msvc
     cargo test --target x86_64-pc-windows-msvc
 
-After building, run scripts/PackagePortable.ps1 or compile installer/RustRecycle.iss with Inno Setup 6. Optional desktop menu: run scripts/DesktopMenu.ps1 -Executable with the full executable path; use -Remove to undo. On Windows 11 the entry may appear under Show more options.
-
-No build or runtime tests were run. Verify all native operations using disposable files in a Windows VM. No performance measurements are available.
+Requires stable Rust, MSVC and Windows SDK. After building, use scripts/PackagePortable.ps1 or installer/RustRecycle.iss. No build or runtime test has been performed; verify UI and native operations with disposable files in a Windows VM. No performance measurements are available.
