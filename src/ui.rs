@@ -47,13 +47,13 @@ impl eframe::App for RecycleApp {
         eframe::set_value(storage, "settings", &self.settings);
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if self.settings.auto_refresh && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds) && self.pending.is_none() && self.confirm.is_none() {
+        if self.settings.auto_refresh && self.last_refresh.elapsed() >= Duration::from_secs(self.settings.refresh_seconds.clamp(5,60)) && self.pending.is_none() && self.confirm.is_none() && !self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
             self.run(Action::Refresh);
         }
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok((result, operation_error)) => {
-                    self.pending = None; self.error = operation_error;
+                    self.pending = None; self.last_refresh = Instant::now(); self.error = operation_error;
                     match result {
                         Ok(rows) => {
                             self.rows = rows;
@@ -117,6 +117,7 @@ impl eframe::App for RecycleApp {
         let mut visuals = if self.settings.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         visuals.selection.bg_fill = if self.settings.dark { egui::Color32::from_rgb(35, 83, 91) } else { egui::Color32::from_rgb(190, 225, 228) };
         ctx.set_visuals(visuals);
+        ctx.style_mut(|s| { s.spacing.item_spacing = egui::vec2(8.0, 5.0); s.spacing.button_padding = egui::vec2(9.0, 5.0); });
 
         // Keyboard shortcuts: F5 refresh, Ctrl+A select filtered rows, Esc clear selection,
         // Delete asks for confirmation before permanent deletion.
@@ -128,15 +129,17 @@ impl eframe::App for RecycleApp {
             delete = i.key_pressed(egui::Key::Delete);
         });
         if refresh && self.confirm.is_none() { self.run(Action::Refresh); }
-        if clear { if self.confirm.is_some() { self.confirm = None; } else { self.selected.clear(); self.selected_item = None; } }
+        if clear && !ctx.wants_keyboard_input() { if self.confirm.is_some() { self.confirm = None; } else { self.selected.clear(); self.selected_item = None; } }
         if delete && !ctx.wants_keyboard_input() && self.pending.is_none() && !self.selected.is_empty() && self.confirm.is_none() { self.confirm = Some(Action::Delete); }
 
         let idle = self.pending.is_none() && self.confirm.is_none();
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("RustRecycle");
+                ui.label(egui::RichText::new("0.1.0").small().weak());
                 if ui.button(t("Settings","Настройки")).clicked() { self.settings_open = !self.settings_open; }
                 ui.separator();
+                if ui.button(t("Windows bin","Корзина Windows")).clicked() { if let Err(e) = shell::open_system_bin() { self.error = Some(e); } }
                 if ui.add_enabled(idle, egui::Button::new(t("Refresh", "Обновить"))).clicked() { self.run(Action::Refresh); }
                 if ui.add_enabled(idle && !self.selected.is_empty(), egui::Button::new(t("Restore", "Восстановить"))).clicked() { self.confirm = Some(Action::Restore); }
                 if ui.add_enabled(idle && !self.selected.is_empty(), egui::Button::new(t("Delete permanently", "Удалить навсегда"))).clicked() { self.confirm = Some(Action::Delete); }

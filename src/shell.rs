@@ -3,7 +3,8 @@ use crate::model::BinStats;
 use std::ffi::c_void;
 use std::ptr::null;
 
-#[repr(C, packed(1))]
+#[cfg_attr(target_arch = "x86", repr(C, packed(1)))]
+#[cfg_attr(not(target_arch = "x86"), repr(C))]
 struct QueryInfo {
     size: u32,
     bytes: i64,

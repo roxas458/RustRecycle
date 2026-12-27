@@ -112,11 +112,13 @@ pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
         if found.len() != ids.len() { return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070490u32 as i32))); }
         // Conservative preflight: do not overwrite existing destinations.
         if restore {
+            let mut destinations = HashSet::new();
             for item in &found {
                 let item2: IShellItem2 = item.cast()?;
                 let parent = property(&item2, "System.Recycle.DeletedFrom").unwrap_or_default();
                 let name = display(item, SIGDN_NORMALDISPLAY)?;
-                if parent.is_empty() || std::path::Path::new(&parent).join(name).try_exists().unwrap_or(true) {
+                let destination = std::path::Path::new(&parent).join(name);
+                if parent.is_empty() || !destinations.insert(destination.to_string_lossy().to_lowercase()) || destination.try_exists().unwrap_or(true) {
                     return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070050u32 as i32)));
                 }
             }
@@ -136,5 +138,5 @@ pub fn operate(ids: HashSet<String>, restore: bool) -> Result<(), String> {
         }
         Ok(())
     })();
-    result.map_err(|e| e.to_string())
+    result.map_err(|e| format!("0x{:08X}: {}", e.code().0 as u32, e))
 }
