@@ -1,0 +1,14 @@
+[package]
+name = "rustrecycle"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Native Windows Recycle Bin interface"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
