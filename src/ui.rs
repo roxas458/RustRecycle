@@ -150,11 +150,11 @@ impl eframe::App for RecycleApp {
         let idle = self.pending.is_none() && self.confirm.is_none();
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.heading(egui::RichText::new("RustRecycle").size(24.0));
+                ui.heading(egui::RichText::new("RustRecycle").size(25.0).strong());
                 ui.label(egui::RichText::new("0.1.0").small().weak());
                 if ui.button(t("Settings","Настройки")).clicked() { self.settings_open = !self.settings_open; }
                 });
-            ui.add_space(5.0);
+            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if ui.button(t("Windows bin","Корзина Windows")).clicked() { if let Err(e) = shell::open_system_bin() { self.error = Some(e); } }
                 if ui.add_enabled(idle, egui::Button::new(t("↻ Refresh", "↻ Обновить"))).clicked() { self.run(Action::Refresh); }
@@ -163,6 +163,7 @@ impl eframe::App for RecycleApp {
                 if ui.add_enabled(idle && !self.rows.is_empty(), egui::Button::new(egui::RichText::new(t("Empty bin", "Очистить корзину")).color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(145, 48, 48))).clicked() { self.confirm = Some(Action::Empty); }
                 if self.pending.is_some() { ui.spinner(); }
             });
+            ui.add_space(4.0);
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.search).desired_width(220.0).hint_text(t("Search name or path", "Поиск имени или пути")));
@@ -199,7 +200,7 @@ impl eframe::App for RecycleApp {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            if self.settings.show_details {
+            if self.settings.show_details && !self.rows.is_empty() {
                 egui::SidePanel::right("details_panel").resizable(true).default_width(260.0).width_range(180.0..=400.0).show_inside(ui, |panel| {
                     panel.heading(t("Preview", "Предпросмотр"));
                     panel.separator();
@@ -217,10 +218,28 @@ impl eframe::App for RecycleApp {
                 });
             }
             if visible.is_empty() {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(48.0);
-                    ui.heading(if self.pending.is_some() { t("Loading…","Загрузка…") } else if self.rows.is_empty() { t("Recycle Bin is empty","Корзина пуста") } else { t("No matching files","Файлы не найдены") });
-                    ui.label(t("Deleted files appear here.","Здесь отображаются удалённые файлы."));
+                ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
+                    ui.vertical_centered(|ui| {
+                        if self.rows.is_empty() && self.pending.is_none() {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(112.0, 100.0), egui::Sense::hover());
+                            let painter = ui.painter();
+                            let center = rect.center();
+                            let color = if self.settings.dark { egui::Color32::from_rgb(112, 145, 151) } else { egui::Color32::from_rgb(92, 123, 129) };
+                            let bucket = egui::Rect::from_center_size(center + egui::vec2(0.0, 12.0), egui::vec2(54.0, 57.0));
+                            painter.rect_filled(bucket, egui::CornerRadius::same(9), color.linear_multiply(0.18));
+                            painter.rect_stroke(bucket, egui::CornerRadius::same(9), egui::Stroke::new(2.5, color), egui::StrokeKind::Inside);
+                            painter.line_segment([center + egui::vec2(-34.0,-22.0), center + egui::vec2(34.0,-22.0)], egui::Stroke::new(3.0,color));
+                            painter.line_segment([center + egui::vec2(-12.0,-31.0), center + egui::vec2(12.0,-31.0)], egui::Stroke::new(3.0,color));
+                            for x in [-12.0,0.0,12.0] { painter.line_segment([center + egui::vec2(x,-2.0), center + egui::vec2(x,30.0)], egui::Stroke::new(2.0,color)); }
+                            ui.add_space(8.0);
+                        }
+                        ui.heading(egui::RichText::new(if self.pending.is_some() { t("Loading…","Загрузка…") } else if self.rows.is_empty() { t("Recycle Bin is empty","Корзина пуста") } else { t("No matching files","Файлы не найдены") }).size(22.0).strong());
+                        ui.label(egui::RichText::new(if self.rows.is_empty() { t("Deleted files will appear here.","Удалённые файлы будут отображаться здесь.") } else { t("Try changing your search or filters.","Измените поисковый запрос или фильтры.") }).color(if self.settings.dark { egui::Color32::from_rgb(180,190,195) } else { egui::Color32::from_rgb(75,85,90) }));
+                        if self.rows.is_empty() && self.pending.is_none() {
+                            ui.add_space(10.0);
+                            if ui.button(t("↻ Refresh","↻ Обновить")).clicked() { self.run(Action::Refresh); }
+                        }
+                    });
                 });
             } else {
                 TableBuilder::new(ui).striped(true).resizable(true)

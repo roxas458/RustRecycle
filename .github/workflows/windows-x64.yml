@@ -2,16 +2,6 @@ name: RustRecycle Windows x64
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "build.rs"
-      - "src/**"
-      - "installer/**"
-      - "scripts/PackagePortable.ps1"
-      - ".github/workflows/windows-x64.yml"
 
 permissions:
   contents: read
