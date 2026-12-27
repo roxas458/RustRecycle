@@ -19,6 +19,12 @@ pub fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn large_sizes() {
+        assert_eq!(format_size(1 << 40), "1.0 TiB");
+        assert_eq!(format_size(1 << 50), "1.0 PiB");
+        assert_eq!(format_size(u64::MAX), "16384.0 PiB");
+    }
+    #[test]
     fn sizes() {
         assert_eq!(format_size(0), "0 B");
         assert_eq!(format_size(1023), "1023 B");

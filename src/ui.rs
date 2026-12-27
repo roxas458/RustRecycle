@@ -87,12 +87,12 @@ impl eframe::App for RecycleApp {
                             self.icon_order.retain(|id| ids.contains(id.as_str()));
                             self.thumbnails.retain(|id,_| ids.contains(id.as_str()));
                             self.thumbnail_order.retain(|id| ids.contains(id.as_str()));
-                            if self.selected_item.as_ref().is_some_and(|id| !ids.contains(id.as_str())) { self.selected_item = None; }
+                            if self.selected_item.as_ref().is_some_and(|id| !ids.contains(id.as_str())) { self.selected_item = None; self.preview_id = None; self.preview_texture = None; }
                         }
                         Err(e) => { self.error = Some(format!("{} {}", self.error.take().unwrap_or_default(), e)); }
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.error = Some(if self.settings.russian { "Фоновый поток остановлен".into() } else { "Worker stopped".into() }); }
+                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.last_refresh = Instant::now(); self.error = Some(if self.settings.russian { "Фоновый поток остановлен".into() } else { "Worker stopped".into() }); }
                 Err(mpsc::TryRecvError::Empty) => {},
             }
         }
@@ -131,7 +131,7 @@ impl eframe::App for RecycleApp {
                 Ok((id, pixels)) => {
                     self.icon_rx = None;
                     if self.settings.show_icons && self.rows.iter().any(|r| r.id == id) {
-                    if self.icons.len() >= 64 {
+                    if self.icons.len() >= 256 {
                         if let Some(old) = self.icon_order.pop_front() { self.icons.remove(&old); }
                     }
                     let texture = pixels.map(|p| ctx.load_texture("shell-icon", egui::ColorImage::from_rgba_unmultiplied([p.width,p.height], &p.rgba), egui::TextureOptions::LINEAR));
@@ -181,7 +181,7 @@ impl eframe::App for RecycleApp {
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(egui::RichText::new("RustRecycle").size(25.0).strong());
-                ui.label(egui::RichText::new("0.1.0").small().weak());
+                ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).small().weak());
                 if ui.button(t("Settings","Настройки")).clicked() { self.settings_open = !self.settings_open; }
                 });
             ui.add_space(8.0);
@@ -215,9 +215,11 @@ impl eframe::App for RecycleApp {
             let rows = &self.rows;
             let sort = self.sort;
             let reverse = self.reverse;
+            let name_keys = if sort == 0 { rows.iter().map(|r| r.name.to_lowercase()).collect::<Vec<_>>() } else { Vec::new() };
             self.visible_indices.sort_unstable_by(|&a,&b| {
+                let name_order = if sort == 0 { name_keys[a].cmp(&name_keys[b]) } else { std::cmp::Ordering::Equal };
                 let (a,b) = (&rows[a],&rows[b]);
-                let order = match sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), 4 => a.deleted_ticks.cmp(&b.deleted_ticks), _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()) }.then_with(|| a.id.cmp(&b.id));
+                let order = match sort { 1 => a.bytes.cmp(&b.bytes), 2 => a.kind.cmp(&b.kind), 3 => a.original.cmp(&b.original), 4 => a.deleted_ticks.cmp(&b.deleted_ticks), _ => name_order }.then_with(|| a.id.cmp(&b.id));
                 if reverse { order.reverse() } else { order }
             });
             self.filter_key = Some((self.search.clone(),self.kind.clone(),self.sort,self.reverse));
@@ -274,7 +276,7 @@ impl eframe::App for RecycleApp {
                             for x in [-12.0,0.0,12.0] { painter.line_segment([center + egui::vec2(x,-2.0), center + egui::vec2(x,30.0)], egui::Stroke::new(2.0,color)); }
                             ui.add_space(8.0);
                         }
-                        ui.heading(egui::RichText::new(if self.pending.is_some() { t("Loading…","Загрузка…") } else if self.rows.is_empty() { t("Recycle Bin is empty","Корзина пуста") } else { t("No matching files","Файлы не найдены") }).size(22.0).strong());
+                        ui.heading(egui::RichText::new(if self.pending.is_some() { t("Loading…","Загрузка…") } else if self.rows.is_empty() && self.error.is_some() { t("Unable to load Recycle Bin","Не удалось загрузить корзину") } else if self.rows.is_empty() { t("Recycle Bin is empty","Корзина пуста") } else { t("No matching files","Файлы не найдены") }).size(22.0).strong());
                         ui.label(egui::RichText::new(if self.rows.is_empty() { t("Deleted files will appear here.","Удалённые файлы будут отображаться здесь.") } else { t("Try changing your search or filters.","Измените поисковый запрос или фильтры.") }).color(if self.settings.dark { egui::Color32::from_rgb(180,190,195) } else { egui::Color32::from_rgb(75,85,90) }));
                         if self.rows.is_empty() && self.pending.is_none() {
                             ui.add_space(10.0);
@@ -352,7 +354,7 @@ impl eframe::App for RecycleApp {
 
         if self.error.as_ref().is_some_and(|e| e.contains("0x80070050")) {
             egui::Window::new(t("Restore conflict","Конфликт восстановления")).collapsible(false).show(ctx, |ui| {
-                ui.label(t("A destination exists or cannot be checked. Nothing was restored during preflight.", "Исходный путь занят или недоступен для проверки. Предварительная проверка остановила восстановление."));
+                ui.label(t("A destination exists or cannot be checked. Some items may already have been restored; refresh to verify.", "Исходный путь занят или недоступен для проверки. Некоторые файлы могли быть восстановлены; обновите список."));
                 if ui.button(t("Open Windows Recycle Bin","Открыть корзину Windows")).clicked() { let _ = shell::open_system_bin(); }
                 if ui.button(t("Close","Закрыть")).clicked() { self.error = None; }
             });
